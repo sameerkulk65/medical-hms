@@ -4,6 +4,13 @@ const router = express.Router();
 const prisma = require('../../config/database');
 const { authenticate } = require('../../middleware/auth.middleware');
 const { requirePasswordChangeCompleted } = require('../../middleware/password-change.middleware');
+const { dayRangeInTimeZone } = require('../../utils/time');
+
+function scopeOf(user, key) {
+    const entry = user.permissions.find(item => item.key === key);
+
+    return entry ? entry.scope : null;
+}
 
 router.get(
     '/',
@@ -11,12 +18,32 @@ router.get(
     requirePasswordChangeCompleted,
     async (req, res, next) => {
         try {
-            const now = new Date();
-            const startOfDay = new Date(now);
-            startOfDay.setHours(0, 0, 0, 0);
+            // "Today" is the hospital's local day, not the server's.
+            const { start, end } = dayRangeInTimeZone();
 
-            const endOfDay = new Date(startOfDay);
-            endOfDay.setDate(endOfDay.getDate() + 1);
+            // Patient names are only listed to roles allowed to see every patient.
+            const canListPatients = scopeOf(req.user, 'patients:read') === 'ALL';
+
+            // Appointments counted: everything except cancelled or moved ones,
+            // limited to the caller's own calendar under an ASSIGNED scope.
+            const appointmentScope = scopeOf(req.user, 'appointments:read');
+
+            const appointmentWhere = {
+                scheduledStart: { gte: start, lt: end },
+                status: { notIn: ['CANCELLED', 'RESCHEDULED'] }
+            };
+
+            let countAppointments = true;
+
+            if (appointmentScope === 'ASSIGNED') {
+                if (req.user.employeeId) {
+                    appointmentWhere.doctorId = req.user.employeeId;
+                } else {
+                    countAppointments = false;
+                }
+            } else if (appointmentScope !== 'ALL') {
+                countAppointments = false;
+            }
 
             const [
                 totalPatients,
@@ -45,28 +72,25 @@ router.get(
                     }
                 }),
 
-                prisma.appointment.count({
-                    where: {
-                        scheduledStart: {
-                            gte: startOfDay,
-                            lt: endOfDay
-                        }
-                    }
-                }),
+                countAppointments
+                    ? prisma.appointment.count({ where: appointmentWhere })
+                    : Promise.resolve(0),
 
-                prisma.patient.findMany({
-                    where: { archivedAt: null },
-                    orderBy: { createdAt: 'desc' },
-                    take: 5,
-                    select: {
-                        id: true,
-                        uhid: true,
-                        firstName: true,
-                        lastName: true,
-                        status: true,
-                        createdAt: true
-                    }
-                })
+                canListPatients
+                    ? prisma.patient.findMany({
+                        where: { archivedAt: null },
+                        orderBy: { createdAt: 'desc' },
+                        take: 5,
+                        select: {
+                            id: true,
+                            uhid: true,
+                            firstName: true,
+                            lastName: true,
+                            status: true,
+                            createdAt: true
+                        }
+                    })
+                    : Promise.resolve([])
             ]);
 
             res.json({

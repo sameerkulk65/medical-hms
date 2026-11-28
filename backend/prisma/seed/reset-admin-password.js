@@ -11,7 +11,13 @@ const rl = readline.createInterface({
 
 async function resetPassword() {
     try {
-        const email = 'admin@hospital.me';
+        // Usage: node reset-admin-password.js [email]
+        // (RESET_ADMIN_EMAIL also works). Defaults to the original admin account.
+        const email = (
+            process.argv[2] ||
+            process.env.RESET_ADMIN_EMAIL ||
+            'admin@hospital.me'
+        ).trim().toLowerCase();
 
         const user = await prisma.userAccount.findUnique({
             where: { email }

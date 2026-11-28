@@ -31,5 +31,8 @@ async function main() {
 }
 
 main()
-    .catch(console.error)
+    .catch(error => {
+        console.error('Department seeding failed:', error.message);
+        process.exitCode = 1;
+    })
     .finally(() => prisma.$disconnect());

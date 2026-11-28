@@ -1,3 +1,5 @@
+const { recordAudit } = require('../utils/audit');
+
 // Check whether the logged-in user has a required permission
 function requirePermission(permissionKey) {
     return (req, res, next) => {
@@ -13,6 +15,14 @@ function requirePermission(permissionKey) {
         );
 
         if (!permission) {
+            // Fire and forget: recordAudit never throws.
+            recordAudit({
+                req,
+                action: 'PERMISSION_DENIED',
+                entityType: 'Permission',
+                summary: `${req.method} ${req.baseUrl}${req.path} needs ${permissionKey}`
+            });
+
             return res.status(403).json({
                 success: false,
                 message: 'You do not have permission to perform this action.'

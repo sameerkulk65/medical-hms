@@ -2,7 +2,11 @@ import medicalBrandIcon from './assets/medicare-medical-brand-icon.png';
 import { useEffect, useState } from 'react';
 import './App.css';
 
-const API_URL = 'https://q9h0zz36-5000.inc1.devtunnels.ms/api';
+// Set VITE_API_URL (e.g. in frontend/frontend/.env.local) to point at another
+// backend. The previous dev-tunnel address remains the fallback.
+const API_URL =
+  import.meta.env.VITE_API_URL ||
+  'https://q9h0zz36-5000.inc1.devtunnels.ms/api';
 
 const emptyPatient = {
   firstName: '',
