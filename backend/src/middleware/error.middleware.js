@@ -1,4 +1,24 @@
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
 const { ZodError } = require('zod');
+
+const LOG_FILE = path.join(__dirname, '..', '..', 'logs', 'server-errors.log');
+
+// Keeps a short record of every unexpected error (no request body, no secrets) so a
+// generic 'Internal server error' can be traced. Best effort: never throws.
+function logServerError(reference, req, err) {
+    try {
+        const first = String((err && err.message) || err).split('\n').map(line => line.trim()).filter(Boolean).slice(-3).join(' | ');
+        const stack = String((err && err.stack) || '').split('\n').slice(0, 6).join('\n   ');
+        const line = `${new Date().toISOString()} ref=${reference} ${req.method} ${(req.originalUrl || req.url).split('?')[0]} ${(err && (err.code || err.name)) || 'Error'}: ${first}\n   ${stack}\n`;
+
+        fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
+        fs.appendFileSync(LOG_FILE, line);
+    } catch {
+        // logging must never break the response
+    }
+}
 
 // Convert any thrown error into { status, message, code?, errors? }.
 function mapError(err) {
@@ -81,14 +101,16 @@ function errorHandler(err, req, res, next) {
 
     const mapped = mapError(err);
 
+    const body = { success: false, message: mapped.message };
+
     if (mapped.status >= 500) {
+        body.reference = crypto.randomBytes(4).toString('hex');
         console.error(
-            `Server error on ${req.method} ${req.path}:`,
+            `Server error [${body.reference}] on ${req.method} ${req.path}:`,
             err && err.stack ? err.stack : err
         );
+        logServerError(body.reference, req, err);
     }
-
-    const body = { success: false, message: mapped.message };
 
     if (mapped.code) body.code = mapped.code;
     if (mapped.errors) body.errors = mapped.errors;

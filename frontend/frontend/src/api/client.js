@@ -8,11 +8,12 @@ let refreshing = null;
 let onSessionLost = () => {};
 
 export class ApiError extends Error {
-  constructor(message, status, errors) {
+  constructor(message, status, errors, reference) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.errors = errors;
+    this.reference = reference;
   }
 }
 
@@ -113,7 +114,7 @@ export async function api(path, options = {}) {
       );
     }
 
-    throw new ApiError(data.message || 'Request failed.', response.status, data.errors);
+    throw new ApiError(data.message || 'Request failed.', response.status, data.errors, data.reference);
   }
 
   return data;
@@ -135,7 +136,8 @@ export function describeError(error) {
     return `${error.message} ${error.errors[0].field ? `${error.errors[0].field}: ` : ''}${error.errors[0].message}`;
   }
 
-  return error.message || 'Something went wrong.';
+  // Server faults carry a reference that matches a line in backend/logs/server-errors.log.
+  return `${error.message || 'Something went wrong.'}${error.reference ? ` (reference ${error.reference})` : ''}`;
 }
 
 // ---- Files ---------------------------------------------------------------------------------

@@ -21,3 +21,6 @@
 
 # uploaded patient documents (private, never commit)
 backend/storage/
+
+# server error log
+backend/logs/
