@@ -1,4 +1,5 @@
 const authService = require('./auth.service');
+const { HttpError } = require('../../utils/http-error');
 
 const {
     loginSchema,
@@ -29,54 +30,31 @@ function clearRefreshCookie(res) {
 
 // LOGIN
 async function login(req, res) {
-    try {
-        const validation = loginSchema.safeParse(req.body);
+    const validation = loginSchema.safeParse(req.body);
 
-        if (!validation.success) {
-            return res.status(400).json({
-                success: false,
-                message: 'Please enter a valid email and password.'
-            });
-        }
-
-        const { email, password } = validation.data;
-
-        const result = await authService.login(
-            email,
-            password,
-            req
-        );
-
-        setRefreshCookie(res, result.refreshToken);
-
-        return res.status(200).json({
-            success: true,
-            message: 'Login successful.',
-            accessToken: result.accessToken,
-            user: result.user
-        });
-
-    } catch (error) {
-        console.error('Login error:', error.message);
-
-        const isLocked = error.message.includes('locked');
-
-        return res.status(isLocked ? 423 : 401).json({
-            success: false,
-            message: isLocked
-                ? 'Account temporarily locked. Please try again later.'
-                : 'Invalid login credentials or account access is unavailable.'
-        });
+    if (!validation.success) {
+        throw new HttpError(400, 'Please enter a valid email and password.');
     }
+
+    const { email, password } = validation.data;
+
+    const result = await authService.login(email, password, req);
+
+    setRefreshCookie(res, result.refreshToken);
+
+    return res.status(200).json({
+        success: true,
+        message: 'Login successful.',
+        accessToken: result.accessToken,
+        user: result.user
+    });
 }
 
 // REFRESH ACCESS TOKEN
 async function refresh(req, res) {
     try {
-        const refreshToken = req.cookies?.[COOKIE_NAME];
-
         const result = await authService.refresh(
-            refreshToken,
+            req.cookies?.[COOKIE_NAME],
             req
         );
 
@@ -88,91 +66,61 @@ async function refresh(req, res) {
             accessToken: result.accessToken,
             user: result.user
         });
-
     } catch (error) {
-        console.error('Token refresh error:', error.message);
-
+        // Any failure ends the browser session.
         clearRefreshCookie(res);
 
-        return res.status(401).json({
-            success: false,
-            message: 'Session expired. Please log in again.'
-        });
+        if (error instanceof HttpError) throw error;
+
+        console.error('Token refresh error:', error.message);
+        throw new HttpError(401, 'Session expired. Please log in again.');
     }
 }
 
 // LOGOUT
 async function logout(req, res) {
     try {
-        const refreshToken = req.cookies?.[COOKIE_NAME];
-
-        await authService.logout(refreshToken);
-
+        await authService.logout(req.cookies?.[COOKIE_NAME]);
+    } finally {
         clearRefreshCookie(res);
-
-        return res.status(200).json({
-            success: true,
-            message: 'Logged out successfully.'
-        });
-
-    } catch (error) {
-        console.error('Logout error:', error.message);
-
-        clearRefreshCookie(res);
-
-        return res.status(500).json({
-            success: false,
-            message: 'Unable to complete logout.'
-        });
     }
+
+    return res.status(200).json({
+        success: true,
+        message: 'Logged out successfully.'
+    });
 }
 
 // CHANGE PASSWORD
 async function changePassword(req, res) {
-    try {
-        const validation = changePasswordSchema.safeParse(req.body);
+    const validation = changePasswordSchema.safeParse(req.body);
 
-        if (!validation.success) {
-            return res.status(400).json({
-                success: false,
-                message: 'Invalid password details.',
-                errors: validation.error.issues.map(issue => ({
-                    field: issue.path.join('.'),
-                    message: issue.message
-                }))
-            });
-        }
-
-        const { currentPassword, newPassword } = validation.data;
-
-        const result = await authService.changePassword(
-            req.user.id,
-            currentPassword,
-            newPassword
-        );
-
-        clearRefreshCookie(res);
-
-        return res.status(200).json({
-            success: true,
-            message: result.message
-        });
-
-    } catch (error) {
-        console.error('Password change error:', error.message);
-
-        if (error.message === 'Current password is incorrect.') {
-            return res.status(400).json({
-                success: false,
-                message: error.message
-            });
-        }
-
-        return res.status(500).json({
+    if (!validation.success) {
+        return res.status(400).json({
             success: false,
-            message: 'Unable to change password.'
+            message: 'Invalid password details.',
+            errors: validation.error.issues.map(issue => ({
+                field: issue.path.join('.'),
+                message: issue.message
+            }))
         });
     }
+
+    const { currentPassword, newPassword } = validation.data;
+
+    const result = await authService.changePassword(
+        req.user.id,
+        currentPassword,
+        newPassword,
+        req
+    );
+
+    clearRefreshCookie(res);
+
+    return res.status(200).json({
+        success: true,
+        message: result.message
+    });
 }
 
 module.exports = {

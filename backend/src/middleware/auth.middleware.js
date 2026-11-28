@@ -18,10 +18,18 @@ async function authenticate(req, res, next) {
             token,
             process.env.JWT_ACCESS_SECRET,
             {
+                algorithms: ['HS256'],
                 issuer: 'medicare-hms-v2',
                 audience: 'medicare-hms-client'
             }
         );
+
+        if (typeof decoded.sub !== 'string') {
+            return res.status(401).json({
+                success: false,
+                message: 'Invalid or expired access token.'
+            });
+        }
 
         const user = await prisma.userAccount.findUnique({
             where: { id: decoded.sub },

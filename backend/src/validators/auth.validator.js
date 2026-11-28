@@ -1,5 +1,8 @@
 const { z } = require('zod');
 
+// bcrypt only uses the first 72 bytes of a password
+const MAX_PASSWORD_BYTES = 72;
+
 // Login validation
 const loginSchema = z.object({
     email: z
@@ -19,12 +22,16 @@ const loginSchema = z.object({
 const changePasswordSchema = z.object({
     currentPassword: z
         .string()
-        .min(1, 'Current password is required'),
+        .min(1, 'Current password is required')
+        .max(128, 'Current password is too long'),
 
     newPassword: z
         .string()
         .min(12, 'New password must contain at least 12 characters')
-        .max(72, 'New password is too long'),
+        .refine(
+            value => Buffer.byteLength(value, 'utf8') <= MAX_PASSWORD_BYTES,
+            'New password is too long (maximum 72 bytes)'
+        ),
 
     confirmPassword: z
         .string()

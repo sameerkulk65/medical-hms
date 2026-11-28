@@ -3,11 +3,61 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 
+const { HttpError } = require('../../utils/http-error');
+const { recordAudit } = require('../../utils/audit');
+
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOCK_DURATION_MINUTES = 15;
 
 const ACCESS_TOKEN_EXPIRY = '15m';
 const REFRESH_TOKEN_DAYS = 7;
+
+// A refresh token presented again within this window of being rotated is
+// treated as a harmless double request. Later reuse is treated as theft.
+const REFRESH_REUSE_GRACE_MS = 10 * 1000;
+
+const userInclude = {
+    role: {
+        include: {
+            permissions: {
+                include: {
+                    permission: true
+                }
+            }
+        }
+    },
+    employee: true
+};
+
+const INVALID_CREDENTIALS_MESSAGE =
+    'Invalid login credentials or account access is unavailable.';
+
+function invalidCredentials() {
+    return new HttpError(401, INVALID_CREDENTIALS_MESSAGE, {
+        code: 'INVALID_CREDENTIALS'
+    });
+}
+
+function invalidSession() {
+    return new HttpError(401, 'Session expired. Please log in again.', {
+        code: 'INVALID_SESSION'
+    });
+}
+
+// Compared against when the email is unknown, so response time does not reveal
+// whether an account exists.
+let dummyHashPromise = null;
+
+function getDummyHash() {
+    if (!dummyHashPromise) {
+        dummyHashPromise = bcrypt.hash(
+            crypto.randomBytes(16).toString('hex'),
+            12
+        );
+    }
+
+    return dummyHashPromise;
+}
 
 function generateAccessToken(user, employeeStatus) {
     if (!process.env.JWT_ACCESS_SECRET) {
@@ -21,6 +71,7 @@ function generateAccessToken(user, employeeStatus) {
         },
         process.env.JWT_ACCESS_SECRET,
         {
+            algorithm: 'HS256',
             subject: user.id,
             expiresIn: ACCESS_TOKEN_EXPIRY,
             issuer: 'medicare-hms-v2',
@@ -48,88 +99,145 @@ function checkEmploymentStatus(status) {
     return ['ACTIVE', 'ON_LEAVE'].includes(status);
 }
 
-async function saveRefreshToken(userId, token, req) {
+function refreshExpiry() {
     const expiresAt = new Date();
+    expiresAt.setDate(expiresAt.getDate() + REFRESH_TOKEN_DAYS);
+    return expiresAt;
+}
 
-    expiresAt.setDate(
-        expiresAt.getDate() + REFRESH_TOKEN_DAYS
-    );
+function toSessionUser(user, employeeStatus) {
+    return {
+        id: user.id,
+        email: user.email,
+        displayName: user.displayName,
+        role: user.role.key,
+        employeeId: user.employeeId,
+        employeeStatus,
+        accessMode: employeeStatus === 'ON_LEAVE'
+            ? 'READ_ONLY'
+            : 'NORMAL',
+        mustChangePassword: user.mustChangePassword,
+        permissions: user.role.permissions.map(item => ({
+            key: item.permission.key,
+            scope: item.scope
+        }))
+    };
+}
 
-    await prisma.refreshToken.create({
+async function saveRefreshToken(userId, token, req, client = prisma) {
+    await client.refreshToken.create({
         data: {
             userId,
             tokenHash: hashRefreshToken(token),
-            expiresAt,
+            expiresAt: refreshExpiry(),
             userAgent: req?.get('user-agent') || null,
             ipAddress: req?.ip || null
         }
     });
 }
 
+function auditActor(user) {
+    return {
+        id: user.id,
+        displayName: user.displayName,
+        role: user.role ? user.role.key : null
+    };
+}
+
 // LOGIN
 async function login(email, password, req) {
     const user = await prisma.userAccount.findUnique({
         where: { email },
-        include: {
-            role: {
-                include: {
-                    permissions: {
-                        include: {
-                            permission: true
-                        }
-                    }
-                }
-            },
-            employee: true
-        }
+        include: userInclude
     });
 
+    // Always run a password comparison (same cost for unknown emails).
+    const hashToCompare = user ? user.passwordHash : await getDummyHash();
+    const passwordMatches = await bcrypt.compare(password, hashToCompare);
+
     if (!user) {
-        throw new Error('Invalid email or password.');
+        throw invalidCredentials();
     }
 
-    if (!user.isActive) {
-        throw new Error('Your account is inactive.');
+    const now = new Date();
+    const lockActive = Boolean(user.lockedUntil && user.lockedUntil > now);
+
+    if (lockActive) {
+        await recordAudit({
+            req,
+            actor: auditActor(user),
+            action: 'LOGIN_BLOCKED_LOCKED',
+            entityType: 'UserAccount',
+            entityId: user.id,
+            summary: 'Login attempt while the account is locked'
+        });
+
+        // Only someone who knows the password is told the account is locked.
+        if (passwordMatches) {
+            throw new HttpError(
+                423,
+                'Account temporarily locked. Please try again later.',
+                { code: 'ACCOUNT_LOCKED' }
+            );
+        }
+
+        throw invalidCredentials();
     }
 
-    if (user.lockedUntil && user.lockedUntil > new Date()) {
-        throw new Error('Account temporarily locked. Please try again later.');
+    if (!passwordMatches) {
+        // A lock that has expired starts a fresh count.
+        const lockExpired = Boolean(user.lockedUntil);
+
+        const updated = await prisma.userAccount.update({
+            where: { id: user.id },
+            data: lockExpired
+                ? { failedLoginCount: 1, lockedUntil: null }
+                : { failedLoginCount: { increment: 1 } },
+            select: { failedLoginCount: true }
+        });
+
+        const locked = updated.failedLoginCount >= MAX_LOGIN_ATTEMPTS;
+
+        if (locked) {
+            await prisma.userAccount.update({
+                where: { id: user.id },
+                data: {
+                    lockedUntil: new Date(
+                        Date.now() + LOCK_DURATION_MINUTES * 60 * 1000
+                    )
+                }
+            });
+        }
+
+        await recordAudit({
+            req,
+            actor: auditActor(user),
+            action: locked ? 'ACCOUNT_LOCKED' : 'LOGIN_FAILED',
+            entityType: 'UserAccount',
+            entityId: user.id,
+            summary: locked
+                ? `Account locked after ${MAX_LOGIN_ATTEMPTS} failed attempts`
+                : 'Incorrect password'
+        });
+
+        throw invalidCredentials();
     }
 
     const employeeStatus = getEmployeeStatus(user);
 
-    if (!checkEmploymentStatus(employeeStatus)) {
-        throw new Error('Your employment status does not permit login.');
-    }
-
-    const passwordMatches = await bcrypt.compare(
-        password,
-        user.passwordHash
-    );
-
-    if (!passwordMatches) {
-        const attempts = user.failedLoginCount + 1;
-
-        const updateData = {
-            failedLoginCount: { increment: 1 }
-        };
-
-        if (attempts >= MAX_LOGIN_ATTEMPTS) {
-            updateData.lockedUntil = new Date(
-                Date.now() + LOCK_DURATION_MINUTES * 60 * 1000
-            );
-        }
-
-        await prisma.userAccount.update({
-            where: { id: user.id },
-            data: updateData
+    if (!user.isActive || !checkEmploymentStatus(employeeStatus)) {
+        await recordAudit({
+            req,
+            actor: auditActor(user),
+            action: 'LOGIN_DENIED',
+            entityType: 'UserAccount',
+            entityId: user.id,
+            summary: user.isActive
+                ? `Employment status ${employeeStatus} does not permit login`
+                : 'Inactive account'
         });
 
-        throw new Error(
-            attempts >= MAX_LOGIN_ATTEMPTS
-                ? 'Too many failed attempts. Account locked for 15 minutes.'
-                : 'Invalid email or password.'
-        );
+        throw invalidCredentials();
     }
 
     // Reset failed attempts after successful login
@@ -142,47 +250,31 @@ async function login(email, password, req) {
         }
     });
 
-    const accessToken = generateAccessToken(
-        user,
-        employeeStatus
-    );
-
+    const accessToken = generateAccessToken(user, employeeStatus);
     const refreshToken = generateRefreshToken();
 
-    await saveRefreshToken(
-        user.id,
-        refreshToken,
-        req
-    );
+    await saveRefreshToken(user.id, refreshToken, req);
 
-    const permissions = user.role.permissions.map(item => ({
-        key: item.permission.key,
-        scope: item.scope
-    }));
+    await recordAudit({
+        req,
+        actor: auditActor(user),
+        action: 'LOGIN',
+        entityType: 'UserAccount',
+        entityId: user.id,
+        summary: 'Successful login'
+    });
 
     return {
         accessToken,
         refreshToken,
-        user: {
-            id: user.id,
-            email: user.email,
-            displayName: user.displayName,
-            role: user.role.key,
-            employeeId: user.employeeId,
-            employeeStatus,
-            accessMode: employeeStatus === 'ON_LEAVE'
-                ? 'READ_ONLY'
-                : 'NORMAL',
-            mustChangePassword: user.mustChangePassword,
-            permissions
-        }
+        user: toSessionUser(user, employeeStatus)
     };
 }
 
 // REFRESH ACCESS TOKEN
 async function refresh(refreshToken, req) {
     if (!refreshToken) {
-        throw new Error('Refresh token is required.');
+        throw invalidSession();
     }
 
     const tokenHash = hashRefreshToken(refreshToken);
@@ -191,41 +283,51 @@ async function refresh(refreshToken, req) {
         where: { tokenHash },
         include: {
             user: {
-                include: {
-                    role: {
-                        include: {
-                            permissions: {
-                                include: {
-                                    permission: true
-                                }
-                            }
-                        }
-                    },
-                    employee: true
-                }
+                include: userInclude
             }
         }
     });
 
-    if (
-        !storedToken ||
-        storedToken.revokedAt ||
-        storedToken.expiresAt <= new Date()
-    ) {
-        throw new Error('Invalid or expired refresh token.');
+    if (!storedToken) {
+        throw invalidSession();
+    }
+
+    if (storedToken.revokedAt) {
+        const age = Date.now() - storedToken.revokedAt.getTime();
+
+        // A rotated token used again after the grace window: assume the
+        // token was stolen and end every session of that user.
+        if (age > REFRESH_REUSE_GRACE_MS) {
+            await prisma.refreshToken.updateMany({
+                where: { userId: storedToken.userId, revokedAt: null },
+                data: { revokedAt: new Date() }
+            });
+
+            await recordAudit({
+                req,
+                actor: auditActor(storedToken.user),
+                action: 'REFRESH_TOKEN_REUSE',
+                entityType: 'UserAccount',
+                entityId: storedToken.userId,
+                summary: 'Revoked refresh token was presented again; all sessions ended'
+            });
+        }
+
+        throw invalidSession();
+    }
+
+    if (storedToken.expiresAt <= new Date()) {
+        throw invalidSession();
     }
 
     const user = storedToken.user;
     const employeeStatus = getEmployeeStatus(user);
 
     if (!user.isActive || !checkEmploymentStatus(employeeStatus)) {
-        throw new Error('Account is not permitted to access the system.');
+        throw invalidSession();
     }
 
     const newRefreshToken = generateRefreshToken();
-
-    const newExpiry = new Date();
-    newExpiry.setDate(newExpiry.getDate() + REFRESH_TOKEN_DAYS);
 
     // Rotate token atomically
     await prisma.$transaction(async (tx) => {
@@ -241,53 +343,31 @@ async function refresh(refreshToken, req) {
         });
 
         if (revoked.count !== 1) {
-            throw new Error('Refresh token has already been used.');
+            throw invalidSession();
         }
 
-        await tx.refreshToken.create({
-            data: {
-                userId: user.id,
-                tokenHash: hashRefreshToken(newRefreshToken),
-                expiresAt: newExpiry,
-                userAgent: req?.get('user-agent') || null,
-                ipAddress: req?.ip || null
-            }
-        });
+        await saveRefreshToken(user.id, newRefreshToken, req, tx);
     }, {
         maxWait: 10000,
         timeout: 15000
     });
 
-    const accessToken = generateAccessToken(
-        user,
-        employeeStatus
-    );
-
     return {
-        accessToken,
+        accessToken: generateAccessToken(user, employeeStatus),
         refreshToken: newRefreshToken,
-        user: {
-            id: user.id,
-            email: user.email,
-            displayName: user.displayName,
-            role: user.role.key,
-            employeeId: user.employeeId,
-            employeeStatus,
-            accessMode: employeeStatus === 'ON_LEAVE'
-                ? 'READ_ONLY'
-                : 'NORMAL'
-        }
+        user: toSessionUser(user, employeeStatus)
     };
 }
 
 // CHANGE PASSWORD
-async function changePassword(userId, currentPassword, newPassword) {
+async function changePassword(userId, currentPassword, newPassword, req) {
     const user = await prisma.userAccount.findUnique({
-        where: { id: userId }
+        where: { id: userId },
+        include: { role: true }
     });
 
     if (!user || !user.isActive) {
-        throw new Error('Account is unavailable.');
+        throw new HttpError(403, 'Account is unavailable.');
     }
 
     const passwordMatches = await bcrypt.compare(
@@ -296,7 +376,18 @@ async function changePassword(userId, currentPassword, newPassword) {
     );
 
     if (!passwordMatches) {
-        throw new Error('Current password is incorrect.');
+        await recordAudit({
+            req,
+            actor: auditActor(user),
+            action: 'PASSWORD_CHANGE_FAILED',
+            entityType: 'UserAccount',
+            entityId: user.id,
+            summary: 'Incorrect current password'
+        });
+
+        throw new HttpError(400, 'Current password is incorrect.', {
+            code: 'CURRENT_PASSWORD_INCORRECT'
+        });
     }
 
     const newPasswordHash = await bcrypt.hash(newPassword, 12);
@@ -328,6 +419,15 @@ async function changePassword(userId, currentPassword, newPassword) {
         timeout: 15000
     });
 
+    await recordAudit({
+        req,
+        actor: auditActor(user),
+        action: 'PASSWORD_CHANGED',
+        entityType: 'UserAccount',
+        entityId: user.id,
+        summary: 'Password changed; all sessions revoked'
+    });
+
     return {
         message: 'Password changed successfully. Please log in again.'
     };
@@ -354,5 +454,7 @@ module.exports = {
     login,
     refresh,
     logout,
-    changePassword
+    changePassword,
+    // exported for tests
+    REFRESH_REUSE_GRACE_MS
 };

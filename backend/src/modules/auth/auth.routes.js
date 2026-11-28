@@ -4,6 +4,7 @@ const rateLimit = require('express-rate-limit');
 const authController = require('./auth.controller');
 
 const { authenticate } = require('../../middleware/auth.middleware');
+const { requireTrustedOrigin } = require('../../middleware/csrf.middleware');
 
 const {
     requirePasswordChangeCompleted
@@ -11,22 +12,47 @@ const {
 
 const router = express.Router();
 
-// Login rate limiter
-const loginLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    limit: 5,
-    standardHeaders: 'draft-8',
-    legacyHeaders: false,
+function limiter(options) {
+    return rateLimit({
+        windowMs: 15 * 60 * 1000,
+        standardHeaders: 'draft-8',
+        legacyHeaders: false,
+        ...options
+    });
+}
+
+// Per-IP limit on login attempts. Individual accounts are additionally
+// protected by the failed-attempt lockout in the auth service.
+const loginLimiter = limiter({
+    limit: 20,
     message: {
         success: false,
         message: 'Too many login attempts. Please try again later.'
     }
 });
 
+const refreshLimiter = limiter({
+    limit: 60,
+    message: {
+        success: false,
+        message: 'Too many session refresh attempts. Please try again later.'
+    }
+});
+
+// Limits guessing of the current password with a stolen access token.
+const changePasswordLimiter = limiter({
+    limit: 10,
+    keyGenerator: req => `user:${req.user.id}`,
+    message: {
+        success: false,
+        message: 'Too many password change attempts. Please try again later.'
+    }
+});
+
 // Public authentication endpoints
 router.post('/login', loginLimiter, authController.login);
-router.post('/refresh', authController.refresh);
-router.post('/logout', authController.logout);
+router.post('/refresh', requireTrustedOrigin, refreshLimiter, authController.refresh);
+router.post('/logout', requireTrustedOrigin, authController.logout);
 
 // Protected endpoint: current logged-in user
 router.get(
@@ -46,6 +72,7 @@ router.get(
 router.post(
     '/change-password',
     authenticate,
+    changePasswordLimiter,
     authController.changePassword
 );
 
