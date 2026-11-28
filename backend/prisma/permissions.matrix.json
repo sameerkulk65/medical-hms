@@ -1,0 +1,705 @@
+{
+  "note": "System data for Role/Permission/RolePermission. Seeded in Stage 4. Contains NO staff.",
+  "roles": [
+    "SUPER_ADMIN",
+    "HOSPITAL_ADMIN",
+    "DOCTOR",
+    "NURSE",
+    "RECEPTIONIST",
+    "PHARMACIST",
+    "LAB_TECHNICIAN",
+    "ACCOUNTANT",
+    "HR_MANAGER"
+  ],
+  "permissions": [
+    {
+      "key": "patients:read",
+      "module": "patients",
+      "description": "View patient records"
+    },
+    {
+      "key": "patients:create",
+      "module": "patients",
+      "description": "Register a patient"
+    },
+    {
+      "key": "patients:update",
+      "module": "patients",
+      "description": "Edit patient details"
+    },
+    {
+      "key": "patients:archive",
+      "module": "patients",
+      "description": "Archive a patient record"
+    },
+    {
+      "key": "medical_history:write",
+      "module": "medical_history",
+      "description": "Add medical history entries"
+    },
+    {
+      "key": "vitals:record",
+      "module": "vitals",
+      "description": "Record vital signs"
+    },
+    {
+      "key": "recovery:record",
+      "module": "recovery",
+      "description": "Record recovery status (triggers alerts)"
+    },
+    {
+      "key": "appointments:read",
+      "module": "appointments",
+      "description": "View appointments and calendar"
+    },
+    {
+      "key": "appointments:book",
+      "module": "appointments",
+      "description": "Book appointments"
+    },
+    {
+      "key": "appointments:change",
+      "module": "appointments",
+      "description": "Reschedule or cancel"
+    },
+    {
+      "key": "appointments:update_status",
+      "module": "appointments",
+      "description": "Check-in / start / complete"
+    },
+    {
+      "key": "appointments:reassign",
+      "module": "appointments",
+      "description": "Move future appointments to another doctor"
+    },
+    {
+      "key": "doctors:read",
+      "module": "doctors",
+      "description": "View doctor directory and schedules"
+    },
+    {
+      "key": "nurses:read",
+      "module": "nurses",
+      "description": "View nurse directory"
+    },
+    {
+      "key": "staff:read",
+      "module": "staff",
+      "description": "View employee records (all)"
+    },
+    {
+      "key": "staff:read_self",
+      "module": "staff",
+      "description": "View own employee profile"
+    },
+    {
+      "key": "staff:create",
+      "module": "staff",
+      "description": "Register a new employee (doctor, nurse, ...)"
+    },
+    {
+      "key": "staff:update",
+      "module": "staff",
+      "description": "Edit employee details"
+    },
+    {
+      "key": "staff:change_status",
+      "module": "staff",
+      "description": "Active / On Leave / Inactive / Resigned / Suspended"
+    },
+    {
+      "key": "staff:manage_account",
+      "module": "staff",
+      "description": "Create, activate or revoke an employee login"
+    },
+    {
+      "key": "staff:reassign_duties",
+      "module": "staff",
+      "description": "Hand over duties of a departing employee"
+    },
+    {
+      "key": "hr:attendance_write",
+      "module": "hr",
+      "description": "Record attendance"
+    },
+    {
+      "key": "hr:attendance_read",
+      "module": "hr",
+      "description": "View attendance"
+    },
+    {
+      "key": "hr:leave_request",
+      "module": "hr",
+      "description": "Request leave"
+    },
+    {
+      "key": "hr:leave_approve",
+      "module": "hr",
+      "description": "Approve or reject leave"
+    },
+    {
+      "key": "hr:shifts_manage",
+      "module": "hr",
+      "description": "Create and change shift rosters"
+    },
+    {
+      "key": "hr:shifts_read",
+      "module": "hr",
+      "description": "View shift rosters"
+    },
+    {
+      "key": "hr:performance_manage",
+      "module": "hr",
+      "description": "Performance reviews"
+    },
+    {
+      "key": "departments:manage",
+      "module": "departments",
+      "description": "Create and edit departments"
+    },
+    {
+      "key": "wards:read",
+      "module": "wards",
+      "description": "View wards and beds"
+    },
+    {
+      "key": "wards:manage",
+      "module": "wards",
+      "description": "Create wards, add beds"
+    },
+    {
+      "key": "beds:allocate",
+      "module": "beds",
+      "description": "Allocate or transfer a bed"
+    },
+    {
+      "key": "beds:update_status",
+      "module": "beds",
+      "description": "Cleaning / maintenance status"
+    },
+    {
+      "key": "admissions:create",
+      "module": "admissions",
+      "description": "Admit a patient"
+    },
+    {
+      "key": "admissions:read",
+      "module": "admissions",
+      "description": "View admissions"
+    },
+    {
+      "key": "discharge:write",
+      "module": "discharge",
+      "description": "Write discharge summary"
+    },
+    {
+      "key": "discharge:read",
+      "module": "discharge",
+      "description": "View discharge summaries"
+    },
+    {
+      "key": "prescriptions:read",
+      "module": "prescriptions",
+      "description": "View prescriptions"
+    },
+    {
+      "key": "prescriptions:write",
+      "module": "prescriptions",
+      "description": "Write prescriptions (as the prescriber)"
+    },
+    {
+      "key": "prescriptions:print",
+      "module": "prescriptions",
+      "description": "Print prescriptions"
+    },
+    {
+      "key": "pharmacy:read",
+      "module": "pharmacy",
+      "description": "View medicines and stock"
+    },
+    {
+      "key": "pharmacy:manage",
+      "module": "pharmacy",
+      "description": "Add / edit medicines, batches, adjust stock"
+    },
+    {
+      "key": "pharmacy:dispense",
+      "module": "pharmacy",
+      "description": "Dispense and sell medicines"
+    },
+    {
+      "key": "inventory:read",
+      "module": "inventory",
+      "description": "View hospital inventory"
+    },
+    {
+      "key": "inventory:manage",
+      "module": "inventory",
+      "description": "Manage equipment and supplies"
+    },
+    {
+      "key": "purchasing:manage",
+      "module": "purchasing",
+      "description": "Suppliers and purchase orders"
+    },
+    {
+      "key": "lab:read",
+      "module": "lab",
+      "description": "View lab orders and results"
+    },
+    {
+      "key": "lab:order",
+      "module": "lab",
+      "description": "Order lab tests"
+    },
+    {
+      "key": "lab:process",
+      "module": "lab",
+      "description": "Collect samples and enter results"
+    },
+    {
+      "key": "lab:verify",
+      "module": "lab",
+      "description": "Verify and release results"
+    },
+    {
+      "key": "reports:read",
+      "module": "reports",
+      "description": "View / download patient reports"
+    },
+    {
+      "key": "reports:upload",
+      "module": "reports",
+      "description": "Upload patient reports"
+    },
+    {
+      "key": "billing:read",
+      "module": "billing",
+      "description": "View invoices and payments"
+    },
+    {
+      "key": "billing:create",
+      "module": "billing",
+      "description": "Create / issue invoices"
+    },
+    {
+      "key": "billing:payment",
+      "module": "billing",
+      "description": "Take payments"
+    },
+    {
+      "key": "billing:refund_request",
+      "module": "billing",
+      "description": "Request a refund"
+    },
+    {
+      "key": "billing:refund_approve",
+      "module": "billing",
+      "description": "Approve a refund (not the requester)"
+    },
+    {
+      "key": "insurance:read",
+      "module": "insurance",
+      "description": "View insurance and claims"
+    },
+    {
+      "key": "insurance:manage",
+      "module": "insurance",
+      "description": "Providers, policies, claims"
+    },
+    {
+      "key": "emergency:read",
+      "module": "emergency",
+      "description": "View emergency cases"
+    },
+    {
+      "key": "emergency:manage",
+      "module": "emergency",
+      "description": "Register and update emergency cases"
+    },
+    {
+      "key": "ambulance:read",
+      "module": "ambulance",
+      "description": "View ambulances and trips"
+    },
+    {
+      "key": "ambulance:manage",
+      "module": "ambulance",
+      "description": "Dispatch and manage ambulances"
+    },
+    {
+      "key": "feedback:create",
+      "module": "feedback",
+      "description": "Record patient feedback"
+    },
+    {
+      "key": "feedback:manage",
+      "module": "feedback",
+      "description": "View and resolve feedback / complaints"
+    },
+    {
+      "key": "notifications:read",
+      "module": "notifications",
+      "description": "View own notifications"
+    },
+    {
+      "key": "analytics:clinical",
+      "module": "analytics",
+      "description": "Clinical analytics"
+    },
+    {
+      "key": "analytics:financial",
+      "module": "analytics",
+      "description": "Revenue and expense analytics"
+    },
+    {
+      "key": "analytics:hr",
+      "module": "analytics",
+      "description": "Staff analytics"
+    },
+    {
+      "key": "exports:data",
+      "module": "exports",
+      "description": "CSV / PDF exports (limited to modules the role can read)"
+    },
+    {
+      "key": "audit:read",
+      "module": "audit",
+      "description": "View audit log"
+    },
+    {
+      "key": "settings:hospital",
+      "module": "settings",
+      "description": "Hospital profile and settings"
+    },
+    {
+      "key": "settings:system",
+      "module": "settings",
+      "description": "System settings, security policy"
+    },
+    {
+      "key": "roles:manage",
+      "module": "roles",
+      "description": "Change role permissions, create admin accounts"
+    }
+  ],
+  "matrix": {
+    "SUPER_ADMIN": {
+      "patients:read": "ALL",
+      "patients:create": "ALL",
+      "patients:update": "ALL",
+      "patients:archive": "ALL",
+      "medical_history:write": "ALL",
+      "vitals:record": "ALL",
+      "recovery:record": "ALL",
+      "appointments:read": "ALL",
+      "appointments:book": "ALL",
+      "appointments:change": "ALL",
+      "appointments:update_status": "ALL",
+      "appointments:reassign": "ALL",
+      "doctors:read": "ALL",
+      "nurses:read": "ALL",
+      "staff:read": "ALL",
+      "staff:read_self": "ALL",
+      "staff:create": "ALL",
+      "staff:update": "ALL",
+      "staff:change_status": "ALL",
+      "staff:manage_account": "ALL",
+      "staff:reassign_duties": "ALL",
+      "hr:attendance_write": "ALL",
+      "hr:attendance_read": "ALL",
+      "hr:leave_request": "ALL",
+      "hr:leave_approve": "ALL",
+      "hr:shifts_manage": "ALL",
+      "hr:shifts_read": "ALL",
+      "hr:performance_manage": "ALL",
+      "departments:manage": "ALL",
+      "wards:read": "ALL",
+      "wards:manage": "ALL",
+      "beds:allocate": "ALL",
+      "beds:update_status": "ALL",
+      "admissions:create": "ALL",
+      "admissions:read": "ALL",
+      "discharge:write": "ALL",
+      "discharge:read": "ALL",
+      "prescriptions:read": "ALL",
+      "prescriptions:write": "ALL",
+      "prescriptions:print": "ALL",
+      "pharmacy:read": "ALL",
+      "pharmacy:manage": "ALL",
+      "pharmacy:dispense": "ALL",
+      "inventory:read": "ALL",
+      "inventory:manage": "ALL",
+      "purchasing:manage": "ALL",
+      "lab:read": "ALL",
+      "lab:order": "ALL",
+      "lab:process": "ALL",
+      "lab:verify": "ALL",
+      "reports:read": "ALL",
+      "reports:upload": "ALL",
+      "billing:read": "ALL",
+      "billing:create": "ALL",
+      "billing:payment": "ALL",
+      "billing:refund_request": "ALL",
+      "billing:refund_approve": "ALL",
+      "insurance:read": "ALL",
+      "insurance:manage": "ALL",
+      "emergency:read": "ALL",
+      "emergency:manage": "ALL",
+      "ambulance:read": "ALL",
+      "ambulance:manage": "ALL",
+      "feedback:create": "ALL",
+      "feedback:manage": "ALL",
+      "notifications:read": "ALL",
+      "analytics:clinical": "ALL",
+      "analytics:financial": "ALL",
+      "analytics:hr": "ALL",
+      "exports:data": "ALL",
+      "audit:read": "ALL",
+      "settings:hospital": "ALL",
+      "settings:system": "ALL",
+      "roles:manage": "ALL"
+    },
+    "HOSPITAL_ADMIN": {
+      "patients:read": "ALL",
+      "patients:create": "ALL",
+      "patients:update": "ALL",
+      "patients:archive": "ALL",
+      "appointments:read": "ALL",
+      "appointments:book": "ALL",
+      "appointments:change": "ALL",
+      "appointments:update_status": "ALL",
+      "appointments:reassign": "ALL",
+      "doctors:read": "ALL",
+      "nurses:read": "ALL",
+      "staff:read": "ALL",
+      "staff:create": "ALL",
+      "staff:update": "ALL",
+      "staff:change_status": "ALL",
+      "staff:manage_account": "ALL",
+      "staff:reassign_duties": "ALL",
+      "hr:attendance_write": "ALL",
+      "hr:attendance_read": "ALL",
+      "hr:leave_approve": "ALL",
+      "hr:shifts_manage": "ALL",
+      "hr:shifts_read": "ALL",
+      "hr:performance_manage": "ALL",
+      "departments:manage": "ALL",
+      "wards:read": "ALL",
+      "wards:manage": "ALL",
+      "beds:allocate": "ALL",
+      "beds:update_status": "ALL",
+      "admissions:create": "ALL",
+      "admissions:read": "ALL",
+      "discharge:write": "ALL",
+      "discharge:read": "ALL",
+      "prescriptions:read": "ALL",
+      "prescriptions:print": "ALL",
+      "pharmacy:read": "ALL",
+      "pharmacy:manage": "ALL",
+      "inventory:read": "ALL",
+      "inventory:manage": "ALL",
+      "purchasing:manage": "ALL",
+      "lab:read": "ALL",
+      "lab:order": "ALL",
+      "reports:read": "ALL",
+      "reports:upload": "ALL",
+      "billing:read": "ALL",
+      "billing:create": "ALL",
+      "billing:payment": "ALL",
+      "billing:refund_approve": "ALL",
+      "insurance:read": "ALL",
+      "insurance:manage": "ALL",
+      "emergency:read": "ALL",
+      "emergency:manage": "ALL",
+      "ambulance:read": "ALL",
+      "ambulance:manage": "ALL",
+      "feedback:create": "ALL",
+      "feedback:manage": "ALL",
+      "notifications:read": "OWN",
+      "analytics:clinical": "ALL",
+      "analytics:financial": "ALL",
+      "analytics:hr": "ALL",
+      "exports:data": "ALL",
+      "audit:read": "ALL",
+      "settings:hospital": "ALL"
+    },
+    "DOCTOR": {
+      "patients:read": "ASSIGNED",
+      "patients:update": "ASSIGNED",
+      "medical_history:write": "ASSIGNED",
+      "vitals:record": "ASSIGNED",
+      "recovery:record": "ASSIGNED",
+      "appointments:read": "ASSIGNED",
+      "appointments:change": "ASSIGNED",
+      "appointments:update_status": "ASSIGNED",
+      "doctors:read": "ALL",
+      "nurses:read": "ALL",
+      "staff:read_self": "OWN",
+      "hr:attendance_read": "OWN",
+      "hr:leave_request": "OWN",
+      "hr:shifts_read": "ALL",
+      "wards:read": "ALL",
+      "beds:allocate": "ASSIGNED",
+      "admissions:create": "ASSIGNED",
+      "admissions:read": "ASSIGNED",
+      "discharge:write": "ASSIGNED",
+      "discharge:read": "ASSIGNED",
+      "prescriptions:read": "ASSIGNED",
+      "prescriptions:write": "OWN",
+      "prescriptions:print": "ASSIGNED",
+      "pharmacy:read": "ALL",
+      "lab:read": "ASSIGNED",
+      "lab:order": "ASSIGNED",
+      "reports:read": "ASSIGNED",
+      "reports:upload": "ASSIGNED",
+      "emergency:read": "ALL",
+      "emergency:manage": "ALL",
+      "ambulance:read": "ALL",
+      "notifications:read": "OWN",
+      "analytics:clinical": "OWN"
+    },
+    "NURSE": {
+      "patients:read": "ASSIGNED",
+      "patients:update": "ASSIGNED",
+      "medical_history:write": "ASSIGNED",
+      "vitals:record": "ASSIGNED",
+      "recovery:record": "ASSIGNED",
+      "appointments:read": "ALL",
+      "appointments:update_status": "ALL",
+      "doctors:read": "ALL",
+      "nurses:read": "ALL",
+      "staff:read_self": "OWN",
+      "hr:attendance_read": "OWN",
+      "hr:leave_request": "OWN",
+      "hr:shifts_read": "ALL",
+      "wards:read": "ALL",
+      "beds:allocate": "ALL",
+      "beds:update_status": "ALL",
+      "admissions:read": "ASSIGNED",
+      "discharge:read": "ASSIGNED",
+      "prescriptions:read": "ASSIGNED",
+      "prescriptions:print": "ASSIGNED",
+      "pharmacy:read": "ALL",
+      "inventory:read": "ALL",
+      "lab:read": "ASSIGNED",
+      "reports:read": "ASSIGNED",
+      "reports:upload": "ASSIGNED",
+      "emergency:read": "ALL",
+      "emergency:manage": "ALL",
+      "ambulance:read": "ALL",
+      "notifications:read": "OWN"
+    },
+    "RECEPTIONIST": {
+      "patients:read": "ALL",
+      "patients:create": "ALL",
+      "patients:update": "ALL",
+      "appointments:read": "ALL",
+      "appointments:book": "ALL",
+      "appointments:change": "ALL",
+      "appointments:update_status": "ALL",
+      "doctors:read": "ALL",
+      "nurses:read": "ALL",
+      "staff:read_self": "OWN",
+      "hr:attendance_read": "OWN",
+      "hr:leave_request": "OWN",
+      "hr:shifts_read": "ALL",
+      "wards:read": "ALL",
+      "beds:allocate": "ALL",
+      "admissions:create": "ALL",
+      "admissions:read": "ALL",
+      "discharge:read": "ALL",
+      "prescriptions:print": "ALL",
+      "reports:upload": "ALL",
+      "billing:read": "ALL",
+      "billing:create": "ALL",
+      "billing:payment": "ALL",
+      "billing:refund_request": "ALL",
+      "insurance:read": "ALL",
+      "emergency:read": "ALL",
+      "emergency:manage": "ALL",
+      "ambulance:read": "ALL",
+      "ambulance:manage": "ALL",
+      "feedback:create": "ALL",
+      "notifications:read": "OWN"
+    },
+    "PHARMACIST": {
+      "patients:read": "ASSIGNED",
+      "doctors:read": "ALL",
+      "staff:read_self": "OWN",
+      "hr:attendance_read": "OWN",
+      "hr:leave_request": "OWN",
+      "hr:shifts_read": "ALL",
+      "prescriptions:read": "ALL",
+      "prescriptions:print": "ALL",
+      "pharmacy:read": "ALL",
+      "pharmacy:manage": "ALL",
+      "pharmacy:dispense": "ALL",
+      "inventory:read": "ALL",
+      "inventory:manage": "ALL",
+      "purchasing:manage": "ALL",
+      "notifications:read": "OWN",
+      "exports:data": "ALL"
+    },
+    "LAB_TECHNICIAN": {
+      "patients:read": "ASSIGNED",
+      "doctors:read": "ALL",
+      "staff:read_self": "OWN",
+      "hr:attendance_read": "OWN",
+      "hr:leave_request": "OWN",
+      "hr:shifts_read": "ALL",
+      "inventory:read": "ALL",
+      "lab:read": "ALL",
+      "lab:process": "ALL",
+      "lab:verify": "ALL",
+      "reports:read": "ASSIGNED",
+      "reports:upload": "ALL",
+      "notifications:read": "OWN",
+      "exports:data": "ALL"
+    },
+    "ACCOUNTANT": {
+      "patients:read": "ALL",
+      "doctors:read": "ALL",
+      "staff:read_self": "OWN",
+      "hr:attendance_read": "OWN",
+      "hr:leave_request": "OWN",
+      "hr:shifts_read": "ALL",
+      "admissions:read": "ALL",
+      "discharge:read": "ALL",
+      "pharmacy:read": "ALL",
+      "inventory:read": "ALL",
+      "purchasing:manage": "ALL",
+      "billing:read": "ALL",
+      "billing:create": "ALL",
+      "billing:payment": "ALL",
+      "billing:refund_request": "ALL",
+      "billing:refund_approve": "ALL",
+      "insurance:read": "ALL",
+      "insurance:manage": "ALL",
+      "notifications:read": "OWN",
+      "analytics:financial": "ALL",
+      "exports:data": "ALL"
+    },
+    "HR_MANAGER": {
+      "doctors:read": "ALL",
+      "nurses:read": "ALL",
+      "staff:read": "ALL",
+      "staff:read_self": "OWN",
+      "staff:create": "ALL",
+      "staff:update": "ALL",
+      "staff:change_status": "ALL",
+      "staff:manage_account": "ALL",
+      "staff:reassign_duties": "ALL",
+      "hr:attendance_write": "ALL",
+      "hr:attendance_read": "ALL",
+      "hr:leave_request": "OWN",
+      "hr:leave_approve": "ALL",
+      "hr:shifts_manage": "ALL",
+      "hr:shifts_read": "ALL",
+      "hr:performance_manage": "ALL",
+      "notifications:read": "OWN",
+      "analytics:hr": "ALL",
+      "exports:data": "ALL"
+    }
+  }
+}
