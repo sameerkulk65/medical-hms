@@ -7,6 +7,31 @@ const optionalText = (maxLength) =>
         .optional()
         .or(z.literal(''));
 
+const PHONE_PATTERN = /^\+?[0-9][0-9\s\-()]{5,19}$/;
+
+const optionalPhone = z.string()
+    .trim()
+    .regex(PHONE_PATTERN, 'Enter a valid phone number')
+    .optional()
+    .or(z.literal(''));
+
+// YYYY-MM-DD, a real calendar date, not in the future, not before 1900
+const dateOfBirthSchema = z.string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be in YYYY-MM-DD format')
+    .refine(value => {
+        const date = new Date(`${value}T00:00:00.000Z`);
+
+        return !Number.isNaN(date.getTime()) &&
+            date.toISOString().slice(0, 10) === value;
+    }, 'Please enter a valid date of birth')
+    .refine(value => value >= '1900-01-01', 'Date of birth is too early')
+    .refine(
+        value => value <= new Date().toISOString().slice(0, 10),
+        'Date of birth cannot be in the future'
+    )
+    .optional()
+    .or(z.literal(''));
+
 const patientCreateSchema = z.object({
     firstName: z.string()
         .trim()
@@ -18,10 +43,7 @@ const patientCreateSchema = z.object({
         .min(1, 'Last name is required')
         .max(80),
 
-    dateOfBirth: z.string()
-        .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be in YYYY-MM-DD format')
-        .optional()
-        .or(z.literal('')),
+    dateOfBirth: dateOfBirthSchema,
 
     gender: z.enum(['MALE', 'FEMALE', 'OTHER', 'UNDISCLOSED'])
         .optional(),
@@ -34,16 +56,20 @@ const patientCreateSchema = z.object({
         'UNKNOWN'
     ]).optional(),
 
-    phone: optionalText(20),
+    phone: optionalPhone,
 
     email: z.union([
-        z.string().trim().email().max(254),
+        z.string()
+            .trim()
+            .email()
+            .max(254)
+            .transform(value => value.toLowerCase()),
         z.literal('')
     ]).optional(),
 
     address: optionalText(500),
     emergencyContactName: optionalText(120),
-    emergencyContactPhone: optionalText(20),
+    emergencyContactPhone: optionalPhone,
     allergies: optionalText(2000)
 });
 
@@ -54,7 +80,14 @@ const patientUpdateSchema = patientCreateSchema
         'Provide at least one field to update'
     );
 
+const patientListQuerySchema = z.object({
+    page: z.coerce.number().int().min(1).max(100000).default(1),
+    limit: z.coerce.number().int().min(1).max(50).default(10),
+    search: z.string().trim().max(100).default('')
+});
+
 module.exports = {
     patientCreateSchema,
-    patientUpdateSchema
+    patientUpdateSchema,
+    patientListQuerySchema
 };

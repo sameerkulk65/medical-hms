@@ -10,64 +10,68 @@ function cleanOptionalFields(data) {
         }
     }
 
+    // The validator has already checked the format and range.
     if (cleaned.dateOfBirth) {
-        const date = new Date(`${cleaned.dateOfBirth}T00:00:00.000Z`);
-
-        if (Number.isNaN(date.getTime()) ||
-            date.toISOString().slice(0, 10) !== cleaned.dateOfBirth) {
-            throw new Error('Please enter a valid date of birth');
-        }
-
-        cleaned.dateOfBirth = date;
-    } else if (cleaned.dateOfBirth === '') {
-        cleaned.dateOfBirth = null;
+        cleaned.dateOfBirth = new Date(`${cleaned.dateOfBirth}T00:00:00.000Z`);
     }
 
     return cleaned;
 }
 
-async function generateUHID() {
+function newUHID() {
+    return `MRN-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+}
+
+function isUhidCollision(error) {
+    return Boolean(
+        error &&
+        error.code === 'P2002' &&
+        String(error.meta?.target ?? '').includes('uhid')
+    );
+}
+
+// Where clause for "an active patient the caller may access".
+function accessibleWhere(scopeWhere, extra = {}) {
+    return {
+        archivedAt: null,
+        ...extra,
+        ...(scopeWhere && Object.keys(scopeWhere).length
+            ? { AND: [scopeWhere] }
+            : {})
+    };
+}
+
+async function createPatient(data, userId) {
+    const patientData = cleanOptionalFields(data);
+
+    // The unique index is the source of truth; retry on the rare collision.
     for (let attempt = 0; attempt < 5; attempt++) {
-        const uhid = `MRN-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-
-        const existing = await prisma.patient.findUnique({
-            where: { uhid },
-            select: { id: true }
-        });
-
-        if (!existing) return uhid;
+        try {
+            return await prisma.patient.create({
+                data: {
+                    ...patientData,
+                    uhid: newUHID(),
+                    createdById: userId
+                }
+            });
+        } catch (error) {
+            if (!isUhidCollision(error)) throw error;
+        }
     }
 
     throw new Error('Unable to generate a unique patient ID. Please try again.');
 }
 
-async function createPatient(data, userId) {
-    const patientData = cleanOptionalFields(data);
-    const uhid = await generateUHID();
+async function listPatients({ page = 1, limit = 10, search = '', scopeWhere }) {
+    const where = accessibleWhere(scopeWhere);
+    const term = search.trim();
 
-    return prisma.patient.create({
-        data: {
-            ...patientData,
-            uhid,
-            createdById: userId
-        }
-    });
-}
-
-async function listPatients({ page = 1, limit = 10, search = '' }) {
-    const currentPage = Math.max(1, Number(page) || 1);
-    const pageSize = Math.min(50, Math.max(1, Number(limit) || 10));
-
-    const where = {
-        archivedAt: null
-    };
-
-    if (search.trim()) {
+    if (term) {
         where.OR = [
-            { firstName: { contains: search.trim(), mode: 'insensitive' } },
-            { lastName: { contains: search.trim(), mode: 'insensitive' } },
-            { uhid: { contains: search.trim(), mode: 'insensitive' } },
-            { phone: { contains: search.trim() } }
+            { firstName: { contains: term, mode: 'insensitive' } },
+            { lastName: { contains: term, mode: 'insensitive' } },
+            { uhid: { contains: term, mode: 'insensitive' } },
+            { phone: { contains: term } }
         ];
     }
 
@@ -75,8 +79,8 @@ async function listPatients({ page = 1, limit = 10, search = '' }) {
         prisma.patient.findMany({
             where,
             orderBy: { createdAt: 'desc' },
-            skip: (currentPage - 1) * pageSize,
-            take: pageSize
+            skip: (page - 1) * limit,
+            take: limit
         }),
         prisma.patient.count({ where })
     ]);
@@ -84,38 +88,33 @@ async function listPatients({ page = 1, limit = 10, search = '' }) {
     return {
         patients,
         pagination: {
-            page: currentPage,
-            limit: pageSize,
+            page,
+            limit,
             total,
-            totalPages: Math.ceil(total / pageSize)
+            totalPages: Math.ceil(total / limit)
         }
     };
 }
 
-async function getPatientById(id) {
+async function getPatientById(id, scopeWhere) {
     return prisma.patient.findFirst({
-        where: {
-            id,
-            archivedAt: null
-        }
+        where: accessibleWhere(scopeWhere, { id })
     });
 }
 
-async function updatePatient(id, data) {
-    const existing = await getPatientById(id);
+async function updatePatient(id, data, scopeWhere) {
+    const existing = await getPatientById(id, scopeWhere);
 
     if (!existing) return null;
 
-    const patientData = cleanOptionalFields(data);
-
     return prisma.patient.update({
         where: { id },
-        data: patientData
+        data: cleanOptionalFields(data)
     });
 }
 
-async function archivePatient(id) {
-    const existing = await getPatientById(id);
+async function archivePatient(id, scopeWhere) {
+    const existing = await getPatientById(id, scopeWhere);
 
     if (!existing) return null;
 

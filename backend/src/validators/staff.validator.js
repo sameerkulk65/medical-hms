@@ -1,17 +1,33 @@
 const { z } = require('zod');
 
+const today = () => new Date().toISOString().slice(0, 10);
+
 const commonStaffFields = {
     firstName: z.string().trim().min(2).max(80),
     lastName: z.string().trim().min(1).max(80),
-    email: z.string().trim().email().max(150),
-    phone: z.string().trim().min(10).max(20),
+    email: z.string()
+        .trim()
+        .email()
+        .max(150)
+        .transform(value => value.toLowerCase()),
+    phone: z.string()
+        .trim()
+        .min(10)
+        .max(20)
+        .regex(/^\+?[0-9][0-9\s\-()]{9,19}$/, 'Enter a valid phone number'),
     gender: z.enum(['MALE', 'FEMALE', 'OTHER', 'UNDISCLOSED'])
         .optional(),
-    dateOfBirth: z.string().date().optional(),
+    dateOfBirth: z.string()
+        .date()
+        .refine(value => value >= '1900-01-01', 'Date of birth is too early')
+        .refine(value => value <= today(), 'Date of birth cannot be in the future')
+        .optional(),
     address: z.string().trim().max(500).optional(),
     qualification: z.string().trim().max(200).optional(),
     departmentId: z.string().uuid().optional(),
-    joiningDate: z.string().date(),
+    joiningDate: z.string()
+        .date()
+        .refine(value => value >= '1950-01-01', 'Joining date is too early'),
     status: z.enum([
         'ACTIVE',
         'ON_LEAVE',

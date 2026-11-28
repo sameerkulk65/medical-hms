@@ -1,9 +1,10 @@
+const crypto = require('crypto');
 const prisma = require('../../config/database');
 
 // Generate a unique employee code
 async function generateEmployeeCode(tx) {
     for (let attempt = 0; attempt < 5; attempt++) {
-        const code = `EMP-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+        const code = `EMP-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
 
         const existing = await tx.employee.findUnique({
             where: { employeeCode: code },
@@ -45,6 +46,38 @@ async function createStaff(data, userId) {
                 const error = new Error('An employee with this email already exists.');
                 error.status = 409;
                 throw error;
+            }
+
+            if (data.employeeType === 'DOCTOR') {
+                const existingRegistration = await tx.doctorProfile.findUnique({
+                    where: {
+                        medicalRegistrationNumber: data.medicalRegistrationNumber
+                    },
+                    select: { employeeId: true }
+                });
+
+                if (existingRegistration) {
+                    const error = new Error(
+                        'A doctor with this medical registration number already exists.'
+                    );
+                    error.status = 409;
+                    throw error;
+                }
+            } else if (data.nursingRegistrationNumber) {
+                const existingRegistration = await tx.nurseProfile.findUnique({
+                    where: {
+                        nursingRegistrationNumber: data.nursingRegistrationNumber
+                    },
+                    select: { employeeId: true }
+                });
+
+                if (existingRegistration) {
+                    const error = new Error(
+                        'A nurse with this registration number already exists.'
+                    );
+                    error.status = 409;
+                    throw error;
+                }
             }
 
             const joiningDate = new Date(

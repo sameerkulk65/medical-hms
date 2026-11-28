@@ -9,7 +9,15 @@ const { requirePermission, preventReadOnlyWrites } =
 const { requirePasswordChangeCompleted } =
     require('../../middleware/password-change.middleware');
 
+const { validateUuidParam, validateQuery } =
+    require('../../middleware/validate.middleware');
+
+const { patientListQuerySchema } =
+    require('../../validators/patient.validator');
+
 const router = express.Router();
+
+router.param('id', validateUuidParam);
 
 // All patient routes require authentication
 router.use(authenticate);
@@ -19,6 +27,7 @@ router.use(requirePasswordChangeCompleted);
 router.get(
     '/',
     requirePermission('patients:read'),
+    validateQuery(patientListQuerySchema),
     patientController.listPatients
 );
 
