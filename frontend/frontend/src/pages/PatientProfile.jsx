@@ -1,0 +1,179 @@
+import { useState } from 'react';
+import { api } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
+import { useAsync, formatDate, formatDateTime, fullName, titleCase } from '../hooks';
+import { Badge, EmptyState, ErrorBanner, PageHeader, Panel, Spinner, Tabs, useFeedback } from '../components/ui';
+import { PatientFormModal, bloodLabel } from './Patients';
+import { AppointmentFormModal, AppointmentTable } from './Appointments';
+import { LabOrderModal, LabOrderDetail, LabOrdersTable } from './Laboratory';
+import { PrescriptionModal } from './Pharmacy';
+import { InvoiceModal, InvoiceDetail, InvoiceTable } from './Billing';
+
+function age(dateOfBirth) {
+  if (!dateOfBirth) return '—';
+
+  const born = new Date(dateOfBirth);
+  const now = new Date();
+  let years = now.getFullYear() - born.getFullYear();
+
+  if (now < new Date(now.getFullYear(), born.getMonth(), born.getDate())) years -= 1;
+
+  return `${years} years`;
+}
+
+function TabData({ loader, deps, empty, children }) {
+  const state = useAsync(loader, deps);
+
+  if (state.loading && !state.data) return <Spinner />;
+  if (state.error) return <ErrorBanner error={state.error} onRetry={state.reload} />;
+  if (!state.data || state.data.length === 0) return <EmptyState title={empty} />;
+
+  return children(state.data, state.reload);
+}
+
+export default function PatientProfile({ patientId, navigate }) {
+  const { can } = useAuth();
+  const { toast, confirm } = useFeedback();
+  const [tab, setTab] = useState('overview');
+  const [dialog, setDialog] = useState(null);
+  const [version, setVersion] = useState(0); // bump to reload the tab data
+  const [openLab, setOpenLab] = useState(null);
+  const [openInvoice, setOpenInvoice] = useState(null);
+
+  const patientState = useAsync(() => api(`/patients/${patientId}`).then(res => res.patient), [patientId]);
+  const patient = patientState.data;
+  const bump = () => { setDialog(null); setVersion(value => value + 1); };
+
+  const tabs = [
+    { value: 'overview', label: 'Overview' },
+    ...(can('appointments:read') ? [{ value: 'appointments', label: 'Appointments' }] : []),
+    ...(can('lab:read') ? [{ value: 'lab', label: 'Lab tests' }] : []),
+    ...(can('prescriptions:read') ? [{ value: 'prescriptions', label: 'Prescriptions' }] : []),
+    ...(can('billing:read') ? [{ value: 'billing', label: 'Invoices' }] : [])
+  ];
+
+  async function archive() {
+    const ok = await confirm({ title: 'Archive patient', message: `Archive ${fullName(patient)}? The record is kept but hidden from the active list.`, confirmLabel: 'Archive', danger: true });
+
+    if (!ok) return;
+
+    try {
+      const res = await api(`/patients/${patientId}/archive`, { method: 'PATCH' });
+
+      toast.success(res.message);
+      navigate('patients');
+    } catch (err) {
+      toast.error(err);
+    }
+  }
+
+  if (patientState.loading && !patient) return <Spinner />;
+
+  if (patientState.error || !patient) {
+    return (
+      <>
+        <PageHeader title="Patient" actions={<button type="button" className="hms-btn ghost" onClick={() => navigate('patients')}>Back to patients</button>} />
+        <ErrorBanner error={patientState.error || new Error('Patient not found.')} onRetry={patientState.reload} />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <PageHeader
+        title={fullName(patient)}
+        subtitle={`${patient.uhid} · ${titleCase(patient.gender)} · ${age(patient.dateOfBirth)}`}
+        actions={(
+          <>
+            <button type="button" className="hms-btn ghost" onClick={() => navigate('patients')}>← Patients</button>
+            {can('appointments:book') && <button type="button" className="hms-btn ghost" onClick={() => setDialog('appointment')}>Book appointment</button>}
+            {can('lab:order') && <button type="button" className="hms-btn ghost" onClick={() => setDialog('lab')}>Order lab test</button>}
+            {can('prescriptions:write') && <button type="button" className="hms-btn ghost" onClick={() => setDialog('prescription')}>New prescription</button>}
+            {can('billing:create') && <button type="button" className="hms-btn ghost" onClick={() => setDialog('invoice')}>Create invoice</button>}
+            {can('patients:update') && <button type="button" className="hms-btn primary" onClick={() => setDialog('edit')}>Edit</button>}
+            {can('patients:archive') && <button type="button" className="hms-btn danger-ghost" onClick={archive}>Archive</button>}
+          </>
+        )}
+      />
+
+      <Tabs tabs={tabs} value={tab} onChange={setTab} />
+
+      {tab === 'overview' && (
+        <div className="hms-split">
+          <Panel title="Personal details">
+            <dl className="hms-details">
+              <div><dt>Status</dt><dd><Badge value={patient.status} /></dd></div>
+              <div><dt>Date of birth</dt><dd>{formatDate(patient.dateOfBirth)}</dd></div>
+              <div><dt>Blood group</dt><dd>{bloodLabel(patient.bloodGroup)}</dd></div>
+              <div><dt>Phone</dt><dd>{patient.phone || '—'}</dd></div>
+              <div><dt>Email</dt><dd>{patient.email || '—'}</dd></div>
+              <div><dt>Registered</dt><dd>{formatDate(patient.createdAt)}</dd></div>
+              <div style={{ gridColumn: '1 / -1' }}><dt>Address</dt><dd>{patient.address || '—'}</dd></div>
+            </dl>
+          </Panel>
+          <Panel title="Medical and emergency">
+            <dl className="hms-details">
+              <div style={{ gridColumn: '1 / -1' }}><dt>Known allergies</dt><dd>{patient.allergies || 'None recorded'}</dd></div>
+              <div><dt>Emergency contact</dt><dd>{patient.emergencyContactName || '—'}</dd></div>
+              <div><dt>Emergency phone</dt><dd>{patient.emergencyContactPhone || '—'}</dd></div>
+            </dl>
+          </Panel>
+        </div>
+      )}
+
+      {tab === 'appointments' && (
+        <Panel title="Appointment history" flush>
+          <TabData key={version} loader={() => api('/appointments', { params: { patientId, limit: 50 } }).then(res => res.data)} deps={[patientId, version]} empty="No appointments for this patient">
+            {(rows, reload) => <AppointmentTable rows={rows} compact onChanged={reload} />}
+          </TabData>
+        </Panel>
+      )}
+
+      {tab === 'lab' && (
+        <Panel title="Laboratory tests" flush>
+          <TabData loader={() => api('/lab/orders', { params: { patientId, limit: 50 } }).then(res => res.data)} deps={[patientId, version]} empty="No lab tests for this patient">
+            {rows => <LabOrdersTable rows={rows} onOpen={setOpenLab} />}
+          </TabData>
+        </Panel>
+      )}
+
+      {tab === 'prescriptions' && (
+        <Panel title="Prescriptions" flush>
+          <TabData loader={() => api('/pharmacy/prescriptions', { params: { patientId, limit: 50 } }).then(res => res.data)} deps={[patientId, version]} empty="No prescriptions for this patient">
+            {rows => (
+              <div className="hms-table-wrap">
+                <table className="hms-table">
+                  <thead><tr><th>Number</th><th>Issued</th><th>Doctor</th><th>Medicines</th><th>Status</th></tr></thead>
+                  <tbody>
+                    {rows.map(item => (
+                      <tr key={item.id}>
+                        <td>{item.prescriptionNumber}</td><td>{formatDateTime(item.issuedAt)}</td><td>{item.doctorName}</td>
+                        <td>{item.items.map(row => `${row.medicine.name} × ${row.quantity}`).join(', ')}</td><td><Badge value={item.status} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </TabData>
+        </Panel>
+      )}
+
+      {tab === 'billing' && (
+        <Panel title="Invoices" flush>
+          <TabData loader={() => api('/billing/invoices', { params: { patientId, limit: 50 } }).then(res => res.data)} deps={[patientId, version]} empty="No invoices for this patient">
+            {rows => <InvoiceTable rows={rows} onOpen={item => setOpenInvoice(item.id)} />}
+          </TabData>
+        </Panel>
+      )}
+
+      {dialog === 'edit' && <PatientFormModal patient={patient} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); patientState.reload(); }} />}
+      {dialog === 'appointment' && <AppointmentFormModal patient={patient} onClose={() => setDialog(null)} onSaved={() => { bump(); setTab('appointments'); }} />}
+      {dialog === 'lab' && <LabOrderModal patient={patient} onClose={() => setDialog(null)} onSaved={() => { bump(); setTab('lab'); }} />}
+      {dialog === 'prescription' && <PrescriptionModal patient={patient} onClose={() => setDialog(null)} onSaved={() => { bump(); setTab('prescriptions'); }} />}
+      {dialog === 'invoice' && <InvoiceModal patient={patient} onClose={() => setDialog(null)} onSaved={invoice => { bump(); setTab('billing'); setOpenInvoice(invoice.id); }} />}
+      {openLab && <LabOrderDetail order={openLab} onClose={() => { setOpenLab(null); setVersion(value => value + 1); }} onChanged={() => setVersion(value => value + 1)} />}
+      {openInvoice && <InvoiceDetail invoiceId={openInvoice} onClose={() => { setOpenInvoice(null); setVersion(value => value + 1); }} onChanged={() => setVersion(value => value + 1)} />}
+    </>
+  );
+}
