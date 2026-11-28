@@ -1,10 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 // Hash router: #/patients, #/patients/<id>. No dependency, survives reloads.
-function readHash() {
-  const raw = window.location.hash.replace(/^#\/?/, '');
-
-  return raw.split('?')[0].split('/').filter(Boolean);
+function parseHash(hash) {
+  return hash.replace(/^#\/?/, '').split('?')[0].split('/').filter(Boolean);
 }
 
 // Query part of the hash: #/reset-password?token=abc gives { token: 'abc' }.
@@ -16,10 +14,13 @@ export function getHashParams() {
 }
 
 export function useHashRoute() {
-  const [segments, setSegments] = useState(readHash);
+  // The whole hash is tracked (not only the path), so a change of the query part,
+  // for example a different ?token=, re-renders the page too.
+  const [hash, setHash] = useState(() => window.location.hash);
+  const segments = useMemo(() => parseHash(hash), [hash]);
 
   useEffect(() => {
-    const onChange = () => setSegments(readHash());
+    const onChange = () => setHash(window.location.hash);
 
     window.addEventListener('hashchange', onChange);
 

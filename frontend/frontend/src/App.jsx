@@ -54,7 +54,11 @@ function Shell() {
 
     if (route === 'register') return <RegisterPage navigate={navigate} onRegistered={backToLogin} />;
     if (route === 'forgot-password') return <ForgotPasswordPage navigate={navigate} />;
-    if (route === 'reset-password') return <ResetPasswordPage token={getHashParams().get('token') || ''} navigate={navigate} onReset={backToLogin} />;
+    if (route === 'reset-password') {
+      const token = getHashParams().get('token') || '';
+
+      return <ResetPasswordPage key={token} token={token} navigate={navigate} onReset={backToLogin} />;
+    }
 
     return <LoginPage notice={notice} navigate={navigate} />;
   }
