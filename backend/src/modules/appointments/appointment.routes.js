@@ -13,7 +13,18 @@ const {
     requirePasswordChangeCompleted
 } = require('../../middleware/password-change.middleware');
 
+const {
+    validateUuidParam,
+    validateQuery
+} = require('../../middleware/validate.middleware');
+
+const {
+    listAppointmentsQuerySchema
+} = require('../../validators/appointment.validator');
+
 const router = express.Router();
+
+router.param('id', validateUuidParam);
 
 router.use(authenticate);
 router.use(requirePasswordChangeCompleted);
@@ -22,6 +33,7 @@ router.use(requirePasswordChangeCompleted);
 router.get(
     '/',
     requirePermission('appointments:read'),
+    validateQuery(listAppointmentsQuerySchema),
     appointmentController.getAppointments
 );
 

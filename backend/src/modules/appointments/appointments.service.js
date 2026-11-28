@@ -27,6 +27,69 @@ function createError(message, status = 400) {
     return error;
 }
 
+// Serialise bookings per doctor: take a row lock on the doctor's profile for
+// the rest of the transaction, so two concurrent requests cannot both pass the
+// overlap check. (Read-only query on an existing table; no schema change.)
+async function lockDoctor(tx, doctorId) {
+    await tx.$queryRaw`
+        SELECT 1 FROM "doctor_profiles"
+        WHERE "employeeId" = ${doctorId}::uuid
+        FOR UPDATE
+    `;
+}
+
+async function validateDepartment(tx, departmentId) {
+    if (!departmentId) return;
+
+    const department = await tx.department.findFirst({
+        where: { id: departmentId, isActive: true },
+        select: { id: true }
+    });
+
+    if (!department) {
+        throw createError('Selected department is unavailable.', 400);
+    }
+}
+
+// The database also forbids two live appointments for one doctor at the same
+// start time. Report that as a normal conflict instead of a server error.
+async function mapSlotConflict(work) {
+    try {
+        return await work();
+    } catch (error) {
+        if (error && error.code === 'P2002') {
+            const target = String(error.meta?.target ?? '');
+
+            if (
+                target.includes('doctorId') ||
+                target.includes('scheduledStart') ||
+                target.includes('uq_doctor_no_double_booking')
+            ) {
+                throw createError(
+                    'Doctor already has an appointment during this time.',
+                    409
+                );
+            }
+        }
+
+        throw error;
+    }
+}
+
+// Lightweight lookup used for permission checks.
+async function getAppointmentRef(id) {
+    const appointment = await prisma.appointment.findUnique({
+        where: { id },
+        select: { id: true, doctorId: true, status: true }
+    });
+
+    if (!appointment) {
+        throw createError('Appointment not found.', 404);
+    }
+
+    return appointment;
+}
+
 async function generateAppointmentNumber(tx, date) {
     const year = date.getFullYear();
     const key = `APPOINTMENT-${year}`;
@@ -116,9 +179,12 @@ async function createAppointment(data, userId) {
         throw createError('Appointment must be scheduled in the future.');
     }
 
-    return prisma.$transaction(async tx => {
+    return mapSlotConflict(() => prisma.$transaction(async tx => {
+        await lockDoctor(tx, data.doctorId);
+
         await validatePatient(tx, data.patientId);
         await validateDoctor(tx, data.doctorId);
+        await validateDepartment(tx, data.departmentId);
 
         await checkDoctorConflict(
             tx,
@@ -158,7 +224,7 @@ async function createAppointment(data, userId) {
         });
 
         return appointment;
-    });
+    }));
 }
 
 async function getAppointments({
@@ -174,6 +240,7 @@ async function getAppointments({
     page = Math.max(1, Number(page) || 1);
     limit = Math.min(50, Math.max(1, Number(limit) || 10));
 
+    // Filters are validated by the route; `search` is length-capped there.
     const where = {
         ...(status ? { status } : {}),
         ...(doctorId ? { doctorId } : {}),
@@ -250,14 +317,22 @@ async function getAppointmentById(id) {
 }
 
 async function updateAppointment(id, data, userId) {
-    return prisma.$transaction(async tx => {
+    return mapSlotConflict(() => prisma.$transaction(async tx => {
+        const ref = await tx.appointment.findUnique({
+            where: { id },
+            select: { doctorId: true }
+        });
+
+        if (!ref) {
+            throw createError('Appointment not found.', 404);
+        }
+
+        await lockDoctor(tx, ref.doctorId);
+
+        // Re-read after taking the lock so the status check is current.
         const existing = await tx.appointment.findUnique({
             where: { id }
         });
-
-        if (!existing) {
-            throw createError('Appointment not found.', 404);
-        }
 
         if (!['SCHEDULED'].includes(existing.status)) {
             throw createError(
@@ -265,6 +340,8 @@ async function updateAppointment(id, data, userId) {
                 409
             );
         }
+
+        const timeChanged = Boolean(data.scheduledStart || data.scheduledEnd);
 
         const start = data.scheduledStart
             ? new Date(data.scheduledStart)
@@ -278,31 +355,45 @@ async function updateAppointment(id, data, userId) {
             throw createError('Appointment end time must be after start time.');
         }
 
-        if (start <= new Date()) {
+        // Only a changed time has to be in the future; notes, reason and
+        // department can still be corrected on an appointment that has begun.
+        if (timeChanged && start <= new Date()) {
             throw createError('Appointment must be scheduled in the future.');
         }
 
-        await validateDoctor(tx, existing.doctorId);
+        if (data.departmentId) {
+            await validateDepartment(tx, data.departmentId);
+        }
 
-        await checkDoctorConflict(
-            tx,
-            existing.doctorId,
-            start,
-            end,
-            id
-        );
+        if (timeChanged) {
+            await validateDoctor(tx, existing.doctorId);
+
+            await checkDoctorConflict(
+                tx,
+                existing.doctorId,
+                start,
+                end,
+                id
+            );
+        }
+
+        // Explicit field list: nothing else can be written through this route.
+        const changes = {};
+
+        for (const field of ['type', 'departmentId', 'reason', 'notes']) {
+            if (data[field] !== undefined) changes[field] = data[field];
+        }
 
         return tx.appointment.update({
             where: { id },
             data: {
-                ...data,
+                ...changes,
                 scheduledStart: start,
-                scheduledEnd: end,
-                updatedAt: new Date()
+                scheduledEnd: end
             },
             include: appointmentInclude
         });
-    });
+    }));
 }
 
 async function cancelAppointment(id, cancelReason, userId) {
@@ -354,14 +445,21 @@ async function rescheduleAppointment(id, data, userId) {
         throw createError('Please provide a valid future appointment time.');
     }
 
-    return prisma.$transaction(async tx => {
+    return mapSlotConflict(() => prisma.$transaction(async tx => {
+        const ref = await tx.appointment.findUnique({
+            where: { id },
+            select: { doctorId: true }
+        });
+
+        if (!ref) {
+            throw createError('Appointment not found.', 404);
+        }
+
+        await lockDoctor(tx, ref.doctorId);
+
         const existing = await tx.appointment.findUnique({
             where: { id }
         });
-
-        if (!existing) {
-            throw createError('Appointment not found.', 404);
-        }
 
         if (existing.status !== 'SCHEDULED') {
             throw createError(
@@ -370,6 +468,7 @@ async function rescheduleAppointment(id, data, userId) {
             );
         }
 
+        await validatePatient(tx, existing.patientId);
         await validateDoctor(tx, existing.doctorId);
 
         await checkDoctorConflict(
@@ -381,6 +480,12 @@ async function rescheduleAppointment(id, data, userId) {
         );
 
         const appointmentNumber = await generateAppointmentNumber(tx, start);
+
+        // Release the old slot first so the new booking may reuse its start time.
+        await tx.appointment.update({
+            where: { id },
+            data: { status: 'RESCHEDULED' }
+        });
 
         const newAppointment = await tx.appointment.create({
             data: {
@@ -409,11 +514,6 @@ async function rescheduleAppointment(id, data, userId) {
             include: appointmentInclude
         });
 
-        await tx.appointment.update({
-            where: { id },
-            data: { status: 'RESCHEDULED' }
-        });
-
         await tx.appointmentStatusHistory.create({
             data: {
                 appointmentId: id,
@@ -425,7 +525,7 @@ async function rescheduleAppointment(id, data, userId) {
         });
 
         return newAppointment;
-    });
+    }));
 }
 
 async function updateAppointmentStatus(id, status, reason, userId) {
@@ -447,6 +547,14 @@ async function updateAppointmentStatus(id, status, reason, userId) {
         if (!allowedTransitions[existing.status]?.includes(status)) {
             throw createError(
                 `Cannot change appointment from ${existing.status} to ${status}.`,
+                409
+            );
+        }
+
+        // A patient cannot be a no-show before the appointment has started.
+        if (status === 'NO_SHOW' && existing.scheduledStart > new Date()) {
+            throw createError(
+                'An appointment cannot be marked no-show before its start time.',
                 409
             );
         }
@@ -504,6 +612,7 @@ async function getAvailableDoctors() {
 }
 
 module.exports = {
+    getAppointmentRef,
     createAppointment,
     getAppointments,
     getAppointmentById,

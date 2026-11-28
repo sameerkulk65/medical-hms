@@ -1,4 +1,9 @@
 ﻿const appointmentService = require('./appointments.service');
+
+const { HttpError } = require('../../utils/http-error');
+const { recordAudit } = require('../../utils/audit');
+const { canAccessAppointment } = require('../../utils/scope');
+
 const {
     createAppointmentSchema,
     updateAppointmentSchema,
@@ -11,26 +16,50 @@ function validate(schema, body) {
     const result = schema.safeParse(body);
 
     if (!result.success) {
-        const error = new Error('Validation failed.');
-        error.status = 400;
-        error.details = result.error.flatten();
-        throw error;
+        throw new HttpError(400, 'Validation failed.', {
+            details: result.error.flatten()
+        });
     }
 
     return result.data;
 }
 
-function asyncHandler(fn) {
-    return (req, res, next) => {
-        Promise.resolve(fn(req, res, next)).catch(next);
-    };
+function forbidden() {
+    return new HttpError(403, 'You cannot access this appointment.');
 }
 
-exports.getAppointments = asyncHandler(async (req, res) => {
-    const filters = { ...req.query };
+// Loads the appointment and checks the caller's permission scope against it.
+async function loadAccessible(req) {
+    const ref = await appointmentService.getAppointmentRef(req.params.id);
 
-    if (req.permissionScope === 'ASSIGNED' && req.user.employeeId) {
+    if (!canAccessAppointment(req.user, req.permissionScope, ref)) {
+        throw forbidden();
+    }
+
+    return ref;
+}
+
+function audit(req, action, appointment, summary) {
+    return recordAudit({
+        req,
+        action,
+        entityType: 'Appointment',
+        entityId: appointment.id,
+        summary
+    });
+}
+
+exports.getAppointments = async (req, res) => {
+    const filters = { ...req.validatedQuery };
+
+    if (req.permissionScope === 'ASSIGNED') {
+        // A doctor sees only their own appointments. Without a linked
+        // employee record nothing can be "assigned", so fail closed.
+        if (!req.user.employeeId) throw forbidden();
+
         filters.doctorId = req.user.employeeId;
+    } else if (req.permissionScope !== 'ALL') {
+        throw forbidden();
     }
 
     const result = await appointmentService.getAppointments(filters);
@@ -39,35 +68,54 @@ exports.getAppointments = asyncHandler(async (req, res) => {
         success: true,
         ...result
     });
-});
+};
 
-exports.getAppointmentById = asyncHandler(async (req, res) => {
+exports.getAppointmentById = async (req, res) => {
+    await loadAccessible(req);
+
     const appointment = await appointmentService.getAppointmentById(
         req.params.id
     );
 
-    if (
-        req.permissionScope === 'ASSIGNED' &&
-        appointment.doctorId !== req.user.employeeId
-    ) {
-        return res.status(403).json({
-            success: false,
-            message: 'You cannot access this appointment.'
-        });
-    }
+    await audit(
+        req,
+        'APPOINTMENT_VIEW',
+        appointment,
+        `Viewed appointment ${appointment.appointmentNumber}`
+    );
 
     res.json({
         success: true,
         data: appointment
     });
-});
+};
 
-exports.createAppointment = asyncHandler(async (req, res) => {
+exports.createAppointment = async (req, res) => {
     const data = validate(createAppointmentSchema, req.body);
+
+    // Booking is permitted for any doctor with `appointments:book`; an
+    // ASSIGNED scope may only book for the caller's own calendar.
+    if (
+        req.permissionScope === 'ASSIGNED' &&
+        data.doctorId !== req.user.employeeId
+    ) {
+        throw forbidden();
+    }
+
+    if (req.permissionScope !== 'ALL' && req.permissionScope !== 'ASSIGNED') {
+        throw forbidden();
+    }
 
     const appointment = await appointmentService.createAppointment(
         data,
         req.user.id
+    );
+
+    await audit(
+        req,
+        'APPOINTMENT_CREATE',
+        appointment,
+        `Booked appointment ${appointment.appointmentNumber}`
     );
 
     res.status(201).json({
@@ -75,10 +123,12 @@ exports.createAppointment = asyncHandler(async (req, res) => {
         message: 'Appointment booked successfully.',
         data: appointment
     });
-});
+};
 
-exports.updateAppointment = asyncHandler(async (req, res) => {
+exports.updateAppointment = async (req, res) => {
     const data = validate(updateAppointmentSchema, req.body);
+
+    await loadAccessible(req);
 
     const appointment = await appointmentService.updateAppointment(
         req.params.id,
@@ -86,15 +136,26 @@ exports.updateAppointment = asyncHandler(async (req, res) => {
         req.user.id
     );
 
+    await recordAudit({
+        req,
+        action: 'APPOINTMENT_UPDATE',
+        entityType: 'Appointment',
+        entityId: appointment.id,
+        summary: `Edited appointment ${appointment.appointmentNumber}`,
+        after: { fields: Object.keys(data) }
+    });
+
     res.json({
         success: true,
         message: 'Appointment updated successfully.',
         data: appointment
     });
-});
+};
 
-exports.cancelAppointment = asyncHandler(async (req, res) => {
+exports.cancelAppointment = async (req, res) => {
     const data = validate(cancelAppointmentSchema, req.body);
+
+    await loadAccessible(req);
 
     const appointment = await appointmentService.cancelAppointment(
         req.params.id,
@@ -102,15 +163,24 @@ exports.cancelAppointment = asyncHandler(async (req, res) => {
         req.user.id
     );
 
+    await audit(
+        req,
+        'APPOINTMENT_CANCEL',
+        appointment,
+        `Cancelled appointment ${appointment.appointmentNumber}`
+    );
+
     res.json({
         success: true,
         message: 'Appointment cancelled successfully.',
         data: appointment
     });
-});
+};
 
-exports.rescheduleAppointment = asyncHandler(async (req, res) => {
+exports.rescheduleAppointment = async (req, res) => {
     const data = validate(rescheduleAppointmentSchema, req.body);
+
+    await loadAccessible(req);
 
     const appointment = await appointmentService.rescheduleAppointment(
         req.params.id,
@@ -118,15 +188,24 @@ exports.rescheduleAppointment = asyncHandler(async (req, res) => {
         req.user.id
     );
 
+    await audit(
+        req,
+        'APPOINTMENT_RESCHEDULE',
+        appointment,
+        `Rescheduled to appointment ${appointment.appointmentNumber}`
+    );
+
     res.json({
         success: true,
         message: 'Appointment rescheduled successfully.',
         data: appointment
     });
-});
+};
 
-exports.updateAppointmentStatus = asyncHandler(async (req, res) => {
+exports.updateAppointmentStatus = async (req, res) => {
     const data = validate(updateStatusSchema, req.body);
+
+    await loadAccessible(req);
 
     const appointment = await appointmentService.updateAppointmentStatus(
         req.params.id,
@@ -135,14 +214,21 @@ exports.updateAppointmentStatus = asyncHandler(async (req, res) => {
         req.user.id
     );
 
+    await audit(
+        req,
+        'APPOINTMENT_STATUS',
+        appointment,
+        `Appointment ${appointment.appointmentNumber} set to ${data.status}`
+    );
+
     res.json({
         success: true,
         message: 'Appointment status updated successfully.',
         data: appointment
     });
-});
+};
 
-exports.getAvailableDoctors = asyncHandler(async (req, res) => {
+exports.getAvailableDoctors = async (req, res) => {
     const doctors = await appointmentService.getAvailableDoctors();
 
     res.json({
@@ -150,4 +236,4 @@ exports.getAvailableDoctors = asyncHandler(async (req, res) => {
         count: doctors.length,
         data: doctors
     });
-});
+};
