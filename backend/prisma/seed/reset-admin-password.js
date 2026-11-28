@@ -1,13 +1,8 @@
-require('dotenv').config();
+require('dotenv').config({ quiet: true });
 
-const readline = require('readline');
 const bcrypt = require('bcryptjs');
 const prisma = require('../../src/config/database');
-
-const rl = readline.createInterface({
-    input: process.stdin,
-    output: process.stdout
-});
+const { askHidden } = require('./prompt');
 
 async function resetPassword() {
     try {
@@ -24,20 +19,16 @@ async function resetPassword() {
         });
 
         if (!user) {
-            throw new Error('Administrator account not found.');
+            throw new Error(`No account found for ${email}. Pass the email as an argument.`);
         }
 
-        const password = await new Promise(resolve => {
-            rl.question('Enter your new password (minimum 12 characters): ', resolve);
-        });
+        const password = await askHidden('Enter the new password (12-72 characters, hidden): ');
 
         if (password.length < 12 || Buffer.byteLength(password, 'utf8') > 72) {
             throw new Error('Password must be at least 12 characters and at most 72 bytes.');
         }
 
-        const confirm = await new Promise(resolve => {
-            rl.question('Confirm your new password: ', resolve);
-        });
+        const confirm = await askHidden('Confirm the new password: ');
 
         if (password !== confirm) {
             throw new Error('Passwords do not match.');
@@ -68,16 +59,24 @@ async function resetPassword() {
             });
         });
 
-        console.log('\nAdministrator password reset successfully!');
-        console.log('Email:', email);
-        console.log('Password: Not displayed');
-        console.log('Mandatory password change: Enabled');
+        // Read the stored hash back and confirm the typed password matches it.
+        const saved = await prisma.userAccount.findUnique({
+            where: { id: user.id },
+            select: { passwordHash: true, isActive: true, failedLoginCount: true, lockedUntil: true }
+        });
+        const verified = await bcrypt.compare(password, saved.passwordHash);
 
+        console.log('\nPassword reset successfully.');
+        console.log('Email:', email);
+        console.log('Stored password verified against what you typed:', verified ? 'YES' : 'NO');
+        console.log('Account active:', saved.isActive, '| failed attempts:', saved.failedLoginCount, '| locked:', Boolean(saved.lockedUntil));
+        console.log('Mandatory password change at next login: Yes');
+
+        if (!verified) process.exitCode = 1;
     } catch (error) {
         console.error('\nPassword reset failed:', error.message);
         process.exitCode = 1;
     } finally {
-        rl.close();
         await prisma.$disconnect();
     }
 }

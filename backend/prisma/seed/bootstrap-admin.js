@@ -2,20 +2,26 @@ require('dotenv').config();
 
 const bcrypt = require('bcryptjs');
 const prisma = require('../../src/config/database');
+const { askHidden } = require('./prompt');
 
 async function bootstrapAdmin() {
     const email = process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase();
-    const password = process.env.BOOTSTRAP_ADMIN_PASSWORD;
     const displayName = process.env.BOOTSTRAP_ADMIN_NAME?.trim();
 
-    if (!email || !password || !displayName) {
+    if (!email || !displayName) {
         throw new Error(
-            'Set BOOTSTRAP_ADMIN_EMAIL, BOOTSTRAP_ADMIN_PASSWORD and BOOTSTRAP_ADMIN_NAME in .env'
+            'Set BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_NAME (environment or .env).'
         );
     }
 
-    if (password.length < 12) {
-        throw new Error('Administrator password must contain at least 12 characters.');
+    // Prefer typing the password at a hidden prompt. Passing it through an
+    // environment variable in PowerShell expands "$" characters and stores a
+    // different password than the one intended.
+    const password = process.env.BOOTSTRAP_ADMIN_PASSWORD
+        || await askHidden('Administrator password (12-72 characters, hidden): ');
+
+    if (password.length < 12 || Buffer.byteLength(password, 'utf8') > 72) {
+        throw new Error('Administrator password must contain 12 to 72 characters.');
     }
 
     const existingAdmin = await prisma.userAccount.findFirst({
