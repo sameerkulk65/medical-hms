@@ -1,38 +1,46 @@
-# Medicare HMS – Review of the supplied Stage 2 package
+# Medicare HMS V2: review and status
 
-## What I verified from the files
+Review date: 2026-11-28 (Phase 0). Method: read-only inspection of source, schema, migrations and SQL files. No database was contacted and `.env` was not read. Findings below come from the files, not from a running system, so anything about runtime behaviour or the live Neon database is unverified.
 
-- The Prisma schema contains 72 distinct `model` declarations and 51 distinct `enum` declarations.
-- The permission JSON contains 9 roles and 74 unique permission definitions.
-- All 9 roles have a permission matrix; matrix entries refer to known permission keys and use only `ALL`, `ASSIGNED`, or `OWN` scopes.
-- The schema and permission matrix are design artifacts. The schema datasource points to PostgreSQL and expects `DATABASE_URL` and `DIRECT_URL`.
-- The SQL file explicitly says it is design-only and has not been executed.
-- The standalone `schema.prisma`, `DATABASE_DESIGN.md`, and `PERMISSIONS.md` supplied alongside the Stage 2 ZIP are byte-for-byte identical to the corresponding files inside that ZIP.
-- The original v1 ZIP and the second copy named `medicare-hms(1).zip` have identical SHA-256 hashes.
+## Summary
 
-## Assessment
+The earlier version of this file said the v2 application was "not built yet". That is no longer true. A working backend and frontend exist for authentication, patients, staff, appointments (API only) and a dashboard. Most hospital domains in the 72-table schema have no code yet.
 
-The Stage 2 package is a substantial and reasonably organized **database design deliverable**. It covers many hospital domains, centralizes staff records, defines staff lifecycle statuses, and includes a role/permission matrix. The separation of the old app from the proposed v2 design is the right safety approach.
+## Implemented
 
-However, it is **not a completed hospital management product** and should not yet be described as a working v2. It is a blueprint. The supplied archive contains no v2 Express application source, no React/Vite frontend, no Prisma migrations, no executable API endpoints, no implemented login/authorization flow, and no automated test suite.
+- **Auth:** login, refresh-token rotation, logout, change password, bcrypt (cost 12), lockout after 5 failures, `tokenVersion` revocation, forced first-login password change.
+- **Authorization:** permission middleware driven by the role/permission matrix (9 roles, 74 permissions), read-only mode for employees on leave.
+- **Patients:** list/search, get, create, update, archive.
+- **Staff:** list, create (doctor or nurse plus profile and employment history), department list.
+- **Appointments:** book, list, view, edit, cancel, reschedule (creates a linked new appointment), status transitions, available doctors, status history.
+- **Dashboard:** counts and recent patients.
+- **Frontend:** login, password change, dashboard, patients, staff (one 1,162-line `App.jsx`).
 
-## Checks still required before trusting the design
+## Not implemented
 
-1. Run `prisma validate` and `prisma format` with a compatible Prisma CLI on the user's Windows machine.
-2. Generate a migration against a disposable PostgreSQL development database, never production.
-3. Apply the migration to that disposable database and inspect the resulting tables, foreign keys, indexes, triggers and SQL constraints.
-4. Test employee resignation/deactivation, token revocation, on-leave access, appointment reassignment, historical record preservation, billing/refunds and stock transactions.
-5. Review role permissions with actual hospital workflows. A matrix being syntactically consistent does not prove that each role has the correct business access.
-6. Review the SQL constraints for operational edge cases and ensure every referenced table/column matches the generated PostgreSQL names.
-7. Decide and implement secure private file storage, retention, backup, malware scanning and access logging for medical documents.
-8. Review privacy, legal and regulatory requirements before any real patient data is used.
+Appointments UI, admissions and beds, pharmacy, laboratory, billing, insurance, emergency and ambulance, HR attendance and leave, notifications, document upload and storage, staff login-account management, tests, CI.
 
-## Important implementation distinction
+## Database and migration findings (files only)
 
-The `legacy-v1/` folder is the original MongoDB application. The `backend/prisma/` folder is only the proposed v2 PostgreSQL schema and permission data. They are intentionally not wired together. Do not copy the Prisma schema into the v1 runtime and expect it to work.
+- Migrations on disk: `20261124171339_init` (72 tables, no triggers or CHECK rules) and `20261125090000_document_storage_security` (adds 3 enums, new `documents` columns, `document_access_logs`, PDF links on prescriptions and discharge summaries, plus the safety rules from `manual-constraints.sql`).
+- **Drift:** `schema.prisma` contains none of the second migration's additions (no `DocumentAccessLog`, `DocumentCategory`, `DocumentStatus`, `DocumentAction`, no `bucket`/`category`/`status` fields, no `pdfDocumentId`). It declares 72 models while the migrated database should have 73 tables. After the migration, `documents.bucket` and `documents.category` are NOT NULL without defaults, so a Prisma insert into `documents` using the current schema would fail.
+- `schema-backup.prisma` is a differently ordered, more heavily commented copy of the same 72-model design. It has the same drift. Which file is canonical has not been decided.
+- The safety rules (delete-blocking triggers, append-only audit log, CHECK constraints) exist only in the second migration and `docs/manual-constraints.sql`. The init migration has none.
+- `uq_doctor_no_double_booking` is unique on `(doctorId, scheduledStart)` only, so it catches identical start times but not overlapping ranges.
+- Whether either migration has been applied to Neon is **unknown**. `prisma migrate status` is the safe check and was not run.
+- Statements in older docs that the SQL was "tested on PGlite" are claims in the files and were not re-verified.
+
+## Security and correctness findings
+
+See the Phase 0 audit report. Highest priority: schema drift; staff cannot log in; `ASSIGNED`/`OWN` scopes enforced only on appointment read paths; double-booking window; hardcoded dev-tunnel API URL and CORS origins; no audit-log writes; no `trust proxy` setting (shared rate-limit bucket behind a proxy); sessions lost on page reload; no tests.
+
+## Documentation inconsistencies to fix later
+
+- `README-FINAL-DELIVERY.txt` says appointments are not registered, but they are. It also says the UI opens on port 5174 while `START-MEDICARE.ps1` opens 5173.
+- `docs/FOLDER_STRUCTURE.md` and `docs/DATABASE_DESIGN.md` describe the Stage 2 design, not the current code.
 
 ## Conclusion
 
-**Stage 2 design: promising, pending real database validation.  
-Medicare HMS v2 application: not built yet.  
-Original v1: preserved in this integrated workspace.**
+Database design: substantial, reconciliation with migrations needed.
+Application: partly built, usable for development only.
+Production or real patient data: not ready.

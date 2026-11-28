@@ -1,33 +1,59 @@
-# Medicare HMS – Integrated v2 workspace
+# Medicare HMS V2
 
-## Current status
+Hospital management system: Node.js/Express + Prisma + PostgreSQL (Neon) backend, React 19 + Vite frontend.
 
-This folder combines the untouched Medicare HMS v1 application with the Stage 2 v2 database design.
+> **Status: partial, in active development. Not suitable for real patient data.**
+> Last status review: 2026-11-28 (Phase 0 audit). See `docs/REVIEW_AND_STATUS.md` for the full findings.
 
-**This is not yet a completed or runnable v2 application.** Stage 2 delivered a database design and planning documents only. The v2 backend runtime, React frontend, API routes, authentication implementation, database migrations, tests and deployment configuration have not been built yet.
+## What works today
+
+Backend (`backend/src`, registered in `server.js`):
+
+| Module | Routes | Notes |
+|---|---|---|
+| Auth | `/api/auth` login, refresh, logout, me, change-password | JWT access token + rotating refresh cookie, bcrypt, lockout, forced first-login password change |
+| Patients | `/api/patients` list, get, create, update, archive | Archive only, no hard delete |
+| Staff | `/api/staff` list, create, departments | Creates doctor/nurse records only; does **not** create a login account |
+| Appointments | `/api/appointments` list, get, book, edit, cancel, reschedule, status, doctors | No frontend screen yet |
+| Dashboard | `/api/dashboard` | Counts and recent patients |
+
+Frontend (`frontend/frontend`): login, mandatory password change, dashboard, patients, staff. There is no appointments screen.
+
+Database: 72-table PostgreSQL schema (`backend/prisma/schema.prisma`), 9 roles / 74 permissions (`permissions.matrix.json`), and SQL safety rules (`docs/manual-constraints.sql`, embedded in the second migration).
+
+## Not built yet
+
+Admissions and beds, pharmacy, laboratory, billing and insurance, emergency and ambulance, HR (attendance, leave), notifications, document upload, automated tests, CI.
+
+## Known issues (headline items)
+
+1. `schema.prisma` is behind the second migration (`20261125090000_document_storage_security`): the document-storage models, enums and columns are missing from the schema. Do not run `prisma migrate dev` until this is reconciled.
+2. New staff cannot log in (no account-creation endpoint).
+3. `ASSIGNED`/`OWN` permission scopes are only partly enforced.
+4. Appointment double-booking protection is incomplete.
+5. The frontend API URL and CORS origins are hardcoded to a dev tunnel.
+6. Audit logging is defined in the schema but not written by any code.
 
 ## Folder guide
 
-- `legacy-v1/` – original Node.js/Express/MongoDB/vanilla-JavaScript application, copied from the supplied `medicare-hms.zip`. Its source files were not edited.
-- `backend/prisma/schema.prisma` – proposed PostgreSQL data model (design only).
-- `backend/prisma/permissions.matrix.json` – nine roles and their permission scopes (design data).
-- `backend/.env.example` – placeholder environment variables; it contains no real credentials.
-- `docs/` – database, permissions, folder structure and additional SQL constraints.
+- `backend/` Express API, Prisma schema, migrations, seeds, read-only SQL checks.
+- `frontend/frontend/` the React/Vite app that is actually used. `frontend/` itself also holds an unused TypeScript Vite starter.
+- `docs/` database design, permissions, folder structure, manual SQL constraints, status review.
+- `legacy-v1/` the original MongoDB application, preserved unchanged and not connected to v2.
+- `START-MEDICARE.ps1` launcher (installs missing dependencies, generates the Prisma client, runs a read-only `migrate status`, starts both servers).
 
-## Important safety notes
+## Safety rules
 
-1. Do not run the SQL constraints or Prisma migrations against production.
-2. Do not put real credentials in `.env.example`; create a local `.env` only when Stage 3 setup is ready.
-3. Keep the original MongoDB database and the original v1 ZIP as separate backups.
-4. The `legacy-v1/` application still uses MongoDB. The new Prisma schema describes a proposed PostgreSQL design; it is not connected to v1.
-5. Do not treat this project as suitable for real patient data until security, privacy, compliance, backup, access-control and clinical workflow reviews are completed.
+1. Secrets live only in `backend/.env`, which is git-ignored. Never commit, share or paste it. `backend/.env.example` holds placeholders only.
+2. Never run `prisma migrate dev`, `migrate reset` or `db push` against the Neon database. Apply migrations only with `npx prisma migrate deploy`, after review and a backup.
+3. Records are archived or status-changed, never deleted. Database triggers enforce this on key tables.
+4. Keep the original MongoDB database and the v1 ZIP as separate backups.
+5. Complete security, privacy, compliance, backup and clinical review before any real patient data is used.
 
-## Suggested next development work
+## Source control
 
-Stage 3 should create a separate v2 backend and React frontend, install dependencies, validate Prisma using a locally available Prisma CLI, create a disposable local/development PostgreSQL database, generate and test migrations there, and add automated tests. Only after those checks should a hosted development database such as Neon be considered.
+Git was initialised on 2026-11-28 with a baseline commit of the code exactly as received. Work happens on branches; `main` holds the baseline. A file backup (without `.env` or `node_modules`) was also taken before any changes.
 
 ## Original v1 provenance
 
-The files under `legacy-v1/` were extracted from the provided `medicare-hms.zip`. The original ZIP SHA-256 was:
-
-`e4551ff6f5cc5f87f8d0db125f97c0eaefb1fac1862be5e613f851845fa8af86`
+The files under `legacy-v1/` were extracted from the supplied `medicare-hms.zip` (SHA-256 `e4551ff6f5cc5f87f8d0db125f97c0eaefb1fac1862be5e613f851845fa8af86`).

@@ -5,3 +5,13 @@
 **/dist/
 *.log
 .DS_Store
+
+# Secrets and credentials (never commit)
+*.pem
+*.key
+*.p12
+*.pfx
+**/credentials*.json
+**/secrets*.json
+**/*.secret
+**/*.secrets
