@@ -189,6 +189,22 @@ test('refresh rejects untrusted browser origins', async () => {
     } finally { await server.close(); }
 });
 
+test('refresh and logout accept the own address of the app (public tunnel) but still refuse other sites', async () => {
+    const { server } = await setup();
+    const hostOfServer = server.base.replace('http://', '');
+    const call = (headers) => fetch(`${server.base}/api/auth/refresh`, { method: 'POST', headers });
+    try {
+        // Origin equal to the host the request was sent to: same-origin, not blocked (401 = no cookie, not 403)
+        assert.equal((await call({ Origin: server.base })).status, 401);
+        // A tunnel that reports its public host through X-Forwarded-Host
+        assert.equal((await call({ Origin: 'https://demo-5173.devtunnels.example', 'X-Forwarded-Host': 'demo-5173.devtunnels.example' })).status, 401);
+        // Another site is refused, even if it claims a host that is not ours
+        assert.equal((await call({ Origin: 'https://evil.example' })).status, 403);
+        assert.equal((await call({ Origin: 'https://evil.example', 'X-Forwarded-Host': hostOfServer })).status, 403);
+        assert.equal((await call({ Origin: 'not a url' })).status, 403);
+    } finally { await server.close(); }
+});
+
 test('password validator enforces the 72-byte bcrypt limit', () => {
     const { changePasswordSchema } = freshRequire('../src/validators/auth.validator');
     const tooLong = 'é'.repeat(40); // 80 bytes, 40 characters
