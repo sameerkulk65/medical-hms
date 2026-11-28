@@ -142,6 +142,10 @@ async function availableBeds() {
     }));
 }
 
+async function listDepartments() {
+    return prisma.department.findMany({ where: { isActive: true }, select: { id: true, name: true }, orderBy: { name: 'asc' } });
+}
+
 async function createWard(data) {
     return prisma.ward.create({ data });
 }
@@ -242,7 +246,8 @@ async function getAdmission(id, user, scope) {
     return { ...present(admission), documentCount: documents, claimCount: claims };
 }
 
-async function createAdmission(user, scope, data) {
+// options (seed scripts only): admissionNumber.
+async function createAdmission(user, scope, data, options = {}) {
     const now = Date.now();
     const admittedAt = data.admittedAt || new Date(now);
 
@@ -284,7 +289,7 @@ async function createAdmission(user, scope, data) {
 
         const admission = await tx.admission.create({
             data: {
-                admissionNumber: newNumber('ADM'),
+                admissionNumber: options.admissionNumber || newNumber('ADM'),
                 patientId: data.patientId,
                 admittingDoctorId: data.doctorId,
                 departmentId: data.departmentId || null,
@@ -502,6 +507,7 @@ module.exports = {
     has,
     listWards,
     availableBeds,
+    listDepartments,
     createWard,
     createBed,
     setBedStatus,

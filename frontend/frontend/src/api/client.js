@@ -137,3 +137,63 @@ export function describeError(error) {
 
   return error.message || 'Something went wrong.';
 }
+
+// ---- Files ---------------------------------------------------------------------------------
+// Uploads send the file itself as the request body (no multipart): the type goes in
+// Content-Type and the name, URL-encoded, in X-File-Name. Downloads come back as a
+// Blob, because <img> and <iframe> cannot send the Authorization header.
+
+async function rawRequest(path, init, params) {
+  const attempt = () => fetch(buildUrl(path, params), {
+    credentials: 'include',
+    ...init,
+    headers: { ...(init.headers || {}), ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}) }
+  });
+
+  let response;
+
+  try {
+    response = await attempt();
+  } catch {
+    throw new ApiError('Cannot reach the server. Check that the backend is running.', 0);
+  }
+
+  if (response.status === 401 && accessToken) {
+    try {
+      await refreshSession();
+      response = await attempt();
+    } catch {
+      setAccessToken('');
+      onSessionLost();
+      throw new ApiError('Your session has expired. Please sign in again.', 401);
+    }
+  }
+
+  return response;
+}
+
+async function failFrom(response, fallback) {
+  const data = await parseBody(response);
+
+  return new ApiError(data.message || fallback, response.status, data.errors);
+}
+
+export async function apiUpload(path, file, params) {
+  const response = await rawRequest(path, {
+    method: 'POST',
+    headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) },
+    body: file
+  }, params);
+
+  if (!response.ok) throw await failFrom(response, 'Upload failed.');
+
+  return parseBody(response);
+}
+
+export async function apiBlob(path, params) {
+  const response = await rawRequest(path, { method: 'GET' }, params);
+
+  if (!response.ok) throw await failFrom(response, 'The file could not be loaded.');
+
+  return response.blob();
+}

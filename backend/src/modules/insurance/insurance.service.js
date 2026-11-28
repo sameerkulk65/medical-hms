@@ -330,7 +330,8 @@ async function getPreAuth(id) {
     };
 }
 
-async function createPreAuth(user, data) {
+// options (seed scripts only): preAuthNumber.
+async function createPreAuth(user, data, options = {}) {
     const policy = await prisma.patientInsurance.findFirst({ where: { id: data.patientInsuranceId, patientId: data.patientId } });
 
     if (!policy) throw new HttpError(400, 'That policy does not belong to this patient.');
@@ -343,7 +344,7 @@ async function createPreAuth(user, data) {
 
     const created = await prisma.preAuthorization.create({
         data: {
-            preAuthNumber: newNumber('PA'),
+            preAuthNumber: options.preAuthNumber || newNumber('PA'),
             patientId: data.patientId,
             patientInsuranceId: data.patientInsuranceId,
             admissionId: data.admissionId || null,
@@ -495,7 +496,8 @@ async function getClaim(id) {
     };
 }
 
-async function createClaim(user, data) {
+// options (seed scripts only): claimNumber.
+async function createClaim(user, data, options = {}) {
     const policy = await prisma.patientInsurance.findUnique({ where: { id: data.patientInsuranceId } });
 
     if (!policy) throw new HttpError(404, 'Policy not found.');
@@ -531,7 +533,7 @@ async function createClaim(user, data) {
 
     const created = await prisma.insuranceClaim.create({
         data: {
-            claimNumber: newNumber('CLM'),
+            claimNumber: options.claimNumber || newNumber('CLM'),
             patientInsuranceId: policy.id,
             invoiceId: invoice.id,
             admissionId: data.admissionId || null,

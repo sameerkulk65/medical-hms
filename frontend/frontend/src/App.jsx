@@ -14,6 +14,9 @@ import Staff from './pages/Staff';
 import Pharmacy from './pages/Pharmacy';
 import Laboratory from './pages/Laboratory';
 import Billing from './pages/Billing';
+import Admissions from './pages/Admissions';
+import Discharges from './pages/Discharges';
+import Insurance from './pages/Insurance';
 
 function Forbidden({ navigate }) {
   return (
@@ -75,6 +78,12 @@ function Shell() {
     page = <Laboratory />;
   } else if (route === 'billing') {
     page = <Billing />;
+  } else if (route === 'admissions') {
+    page = <Admissions />;
+  } else if (route === 'discharges') {
+    page = <Discharges />;
+  } else if (route === 'insurance') {
+    page = <Insurance />;
   }
 
   return <Layout route={item ? route : 'dashboard'} navigate={navigate}>{page}</Layout>;

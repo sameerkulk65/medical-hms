@@ -301,3 +301,13 @@
   font: inherit;
   opacity: 0.8;
 }
+
+/* Printing (discharge summary): only the sheet is printed */
+@media print {
+  body * { visibility: hidden; }
+  .print-area, .print-area * { visibility: visible; }
+  .print-area { position: absolute; left: 0; top: 0; width: 100%; box-shadow: none; }
+  .hms-overlay { background: none; position: static; }
+  .hms-modal { box-shadow: none; border: 0; max-width: none; }
+  .hms-toasts { display: none; }
+}

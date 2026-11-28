@@ -11,6 +11,7 @@
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
     "prisma:status": "prisma migrate status",
+    "prisma:deploy": "prisma migrate deploy",
     "seed:system": "node prisma/seed/system-seed.js",
     "seed:demo": "node prisma/seed/demo-data.js"
   },

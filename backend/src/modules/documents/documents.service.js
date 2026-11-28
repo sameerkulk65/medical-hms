@@ -242,7 +242,7 @@ async function ensureLinks(patientId, { admissionId, patientInsuranceId, preAuth
     if (claimId && !(await prisma.insuranceClaim.findFirst({ where: { id: claimId, patientInsurance: { patientId } }, select: { id: true } }))) throw wrong();
 }
 
-async function listForPatient(user, patientId, { category, search, status, page, limit }) {
+async function listForPatient(user, patientId, { category, search, status, page, limit, admissionId, claimId, patientInsuranceId, preAuthorizationId }) {
     const patient = await prisma.patient.findUnique({ where: { id: patientId }, select: { id: true } });
 
     if (!patient) throw new HttpError(404, 'Patient not found.');
@@ -260,6 +260,10 @@ async function listForPatient(user, patientId, { category, search, status, page,
     const canSeeRemoved = status === 'REMOVED' && findGrant(user, 'OTHER', 'read') && user.permissions.some(item => item.key === 'patients:archive' && item.scope === 'ALL');
     const where = {
         patientId,
+        ...(admissionId ? { admissionId } : {}),
+        ...(claimId ? { claimId } : {}),
+        ...(patientInsuranceId ? { patientInsuranceId } : {}),
+        ...(preAuthorizationId ? { preAuthorizationId } : {}),
         document: {
             category: category ? category : { in: allowed },
             status: canSeeRemoved ? 'REMOVED' : 'AVAILABLE'

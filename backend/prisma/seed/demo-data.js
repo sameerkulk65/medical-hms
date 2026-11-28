@@ -561,6 +561,18 @@ async function main() {
             }
         }
 
+        // ---- Wards, admissions, insurance and documents (needs the newer migrations) ------
+        const { seedHospitalData } = require('./demo-data-hospital');
+
+        await seedHospitalData({
+            prisma, actor, at, count, patientIds, employeeIds, dateOnly,
+            services: {
+                admissions: require('../../src/modules/admissions/admissions.service'),
+                insurance: require('../../src/modules/insurance/insurance.service'),
+                documents: require('../../src/modules/documents/documents.service')
+            }
+        });
+
         // ---- Report ---------------------------------------------------------------------
         console.log('Result (created / already present):');
 

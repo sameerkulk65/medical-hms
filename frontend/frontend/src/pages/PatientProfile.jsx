@@ -8,6 +8,9 @@ import { AppointmentFormModal, AppointmentTable } from './Appointments';
 import { LabOrderModal, LabOrderDetail, LabOrdersTable } from './Laboratory';
 import { PrescriptionModal } from './Pharmacy';
 import { InvoiceModal, InvoiceDetail, InvoiceTable } from './Billing';
+import DocumentsPanel from '../components/DocumentsPanel';
+import { AdmitModal, AdmissionDetail, AdmissionTable } from './Admissions';
+import { PolicyModal } from './Insurance';
 
 function age(dateOfBirth) {
   if (!dateOfBirth) return '—';
@@ -39,6 +42,7 @@ export default function PatientProfile({ patientId, navigate }) {
   const [version, setVersion] = useState(0); // bump to reload the tab data
   const [openLab, setOpenLab] = useState(null);
   const [openInvoice, setOpenInvoice] = useState(null);
+  const [openAdmission, setOpenAdmission] = useState(null);
 
   const patientState = useAsync(() => api(`/patients/${patientId}`).then(res => res.patient), [patientId]);
   const patient = patientState.data;
@@ -49,7 +53,10 @@ export default function PatientProfile({ patientId, navigate }) {
     ...(can('appointments:read') ? [{ value: 'appointments', label: 'Appointments' }] : []),
     ...(can('lab:read') ? [{ value: 'lab', label: 'Lab tests' }] : []),
     ...(can('prescriptions:read') ? [{ value: 'prescriptions', label: 'Prescriptions' }] : []),
-    ...(can('billing:read') ? [{ value: 'billing', label: 'Invoices' }] : [])
+    ...(can('billing:read') ? [{ value: 'billing', label: 'Invoices' }] : []),
+    ...(['reports:read', 'reports:upload', 'admissions:read', 'discharge:read', 'insurance:read'].some(key => can(key)) ? [{ value: 'documents', label: 'Documents' }] : []),
+    ...(can('admissions:read') ? [{ value: 'admissions', label: 'Admissions' }] : []),
+    ...(can('insurance:read') ? [{ value: 'insurance', label: 'Insurance' }] : [])
   ];
 
   async function archive() {
@@ -90,6 +97,7 @@ export default function PatientProfile({ patientId, navigate }) {
             {can('lab:order') && <button type="button" className="hms-btn ghost" onClick={() => setDialog('lab')}>Order lab test</button>}
             {can('prescriptions:write') && <button type="button" className="hms-btn ghost" onClick={() => setDialog('prescription')}>New prescription</button>}
             {can('billing:create') && <button type="button" className="hms-btn ghost" onClick={() => setDialog('invoice')}>Create invoice</button>}
+            {can('admissions:create') && can('beds:allocate') && <button type="button" className="hms-btn ghost" onClick={() => setDialog('admit')}>Admit patient</button>}
             {can('patients:update') && <button type="button" className="hms-btn primary" onClick={() => setDialog('edit')}>Edit</button>}
             {can('patients:archive') && <button type="button" className="hms-btn danger-ghost" onClick={archive}>Archive</button>}
           </>
@@ -167,6 +175,38 @@ export default function PatientProfile({ patientId, navigate }) {
         </Panel>
       )}
 
+      {tab === 'documents' && (
+        <Panel title="Patient documents" subtitle="Scanned documents and photographs, stored privately">
+          <DocumentsPanel patientId={patientId} />
+        </Panel>
+      )}
+
+      {tab === 'admissions' && (
+        <Panel title="Admissions and discharges" flush>
+          <TabData loader={() => api('/admissions', { params: { search: patient.uhid, limit: 50 } }).then(res => res.data.filter(item => item.patient.id === patientId))} deps={[patientId, version]} empty="This patient has not been admitted">
+            {rows => <AdmissionTable rows={rows} onOpen={item => setOpenAdmission(item.id)} />}
+          </TabData>
+        </Panel>
+      )}
+
+      {tab === 'insurance' && (
+        <Panel title="Insurance policies" actions={can('insurance:manage') && <button type="button" className="hms-btn small primary" onClick={() => setDialog('policy')}>+ Add policy</button>} flush>
+          <TabData loader={() => api('/insurance/policies', { params: { patientId, limit: 50 } }).then(res => res.data)} deps={[patientId, version]} empty="No insurance policies registered">
+            {rows => (
+              <div className="hms-table-wrap">
+                <table className="hms-table">
+                  <thead><tr><th>Policy</th><th>Provider</th><th>Valid until</th><th className="num">Remaining coverage</th><th>Status</th></tr></thead>
+                  <tbody>{rows.map(item => <tr key={item.id}><td>{item.policyNumber}</td><td>{item.provider?.name}</td><td>{formatDate(item.validTo)}</td><td className="num">{item.remainingCoverage === null ? '—' : Number(item.remainingCoverage).toLocaleString('en-IN')}</td><td><Badge value={item.status === 'ACTIVE' ? 'ACTIVE' : 'CANCELLED'} label={titleCase(item.status)} /></td></tr>)}</tbody>
+                </table>
+              </div>
+            )}
+          </TabData>
+        </Panel>
+      )}
+
+      {dialog === 'admit' && <AdmitModal patient={patient} onClose={() => setDialog(null)} onSaved={admission => { bump(); setTab('admissions'); setOpenAdmission(admission.id); }} />}
+      {dialog === 'policy' && <PolicyModal patient={patient} onClose={() => setDialog(null)} onSaved={() => { bump(); setTab('insurance'); }} />}
+      {openAdmission && <AdmissionDetail admissionId={openAdmission} onClose={() => { setOpenAdmission(null); setVersion(value => value + 1); }} onChanged={() => setVersion(value => value + 1)} />}
       {dialog === 'edit' && <PatientFormModal patient={patient} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); patientState.reload(); }} />}
       {dialog === 'appointment' && <AppointmentFormModal patient={patient} onClose={() => setDialog(null)} onSaved={() => { bump(); setTab('appointments'); }} />}
       {dialog === 'lab' && <LabOrderModal patient={patient} onClose={() => setDialog(null)} onSaved={() => { bump(); setTab('lab'); }} />}

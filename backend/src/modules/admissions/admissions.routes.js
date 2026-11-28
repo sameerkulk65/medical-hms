@@ -31,6 +31,10 @@ router.get('/wards', requirePermission('wards:read'), async (req, res) => {
     res.json({ success: true, data: await service.listWards() });
 });
 
+router.get('/departments', requirePermission('admissions:read'), async (req, res) => {
+    res.json({ success: true, data: await service.listDepartments() });
+});
+
 router.get('/beds/available', requirePermission('wards:read'), async (req, res) => {
     res.json({ success: true, data: await service.availableBeds() });
 });

@@ -8,11 +8,14 @@ export const NAV_ITEMS = [
   { path: 'dashboard', label: 'Dashboard', title: 'Dashboard', permission: null },
   { path: 'patients', label: 'Patients', title: 'Patient Management', permission: 'patients:read' },
   { path: 'appointments', label: 'Appointments', title: 'Appointments', permission: 'appointments:read' },
+  { path: 'admissions', label: 'Admissions', title: 'Admissions', permission: 'admissions:read' },
+  { path: 'discharges', label: 'Discharge Management', title: 'Discharge Management', permission: 'discharge:read' },
   { path: 'doctors', label: 'Doctors', title: 'Doctors', permission: 'doctors:read' },
   { path: 'nurses', label: 'Nurses', title: 'Nurses', permission: 'nurses:read' },
   { path: 'pharmacy', label: 'Pharmacy', title: 'Pharmacy', permission: 'pharmacy:read' },
   { path: 'laboratory', label: 'Laboratory', title: 'Laboratory', permission: 'lab:read' },
-  { path: 'billing', label: 'Billing', title: 'Billing & Payments', permission: 'billing:read' }
+  { path: 'billing', label: 'Billing', title: 'Billing & Payments', permission: 'billing:read' },
+  { path: 'insurance', label: 'Insurance Management', title: 'Insurance Management', permission: 'insurance:read' }
 ];
 
 function readTheme() {

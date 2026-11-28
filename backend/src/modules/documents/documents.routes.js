@@ -31,7 +31,11 @@ router.get('/patient/:patientId', async (req, res) => {
     const query = parse(paging.extend({
         category: z.enum(service.CATEGORIES).optional(),
         search: z.string().trim().max(100).optional(),
-        status: z.enum(['AVAILABLE', 'REMOVED']).optional()
+        status: z.enum(['AVAILABLE', 'REMOVED']).optional(),
+        admissionId: z.string().uuid().optional(),
+        claimId: z.string().uuid().optional(),
+        patientInsuranceId: z.string().uuid().optional(),
+        preAuthorizationId: z.string().uuid().optional()
     }), req.query);
 
     const { data, total } = await service.listForPatient(req.user, req.params.patientId, query);
