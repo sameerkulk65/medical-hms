@@ -183,51 +183,56 @@ async function createInvoice(user, { patientId, appointmentId, dueDate, discount
     return presentInvoice(invoice);
 }
 
+// Records a payment inside a transaction the caller already holds (used by
+// recordPayment and by insurance settlements). Locks the invoice, refuses a payment
+// larger than the outstanding balance, updates the paid amount and status.
 // options (seed scripts only): receiptNumber, paidAt.
-async function recordPayment(invoiceId, { amount, method, reference }, user, options = {}) {
-    return prisma.$transaction(async tx => {
-        // Serialise payments on this invoice so two clerks cannot overpay it.
-        await tx.$queryRaw`SELECT 1 FROM "invoices" WHERE "id" = ${invoiceId}::uuid FOR UPDATE`;
+async function applyPayment(tx, invoiceId, { amount, method, reference }, user, options = {}) {
+    // Serialise payments on this invoice so two clerks cannot overpay it.
+    await tx.$queryRaw`SELECT 1 FROM "invoices" WHERE "id" = ${invoiceId}::uuid FOR UPDATE`;
 
-        const invoice = await tx.invoice.findUnique({ where: { id: invoiceId } });
+    const invoice = await tx.invoice.findUnique({ where: { id: invoiceId } });
 
-        if (!invoice) throw new HttpError(404, 'Invoice not found.');
+    if (!invoice) throw new HttpError(404, 'Invoice not found.');
 
-        if (!['ISSUED', 'PARTIALLY_PAID'].includes(invoice.status)) {
-            throw new HttpError(409, `A payment cannot be recorded on a ${invoice.status.toLowerCase().replace('_', ' ')} invoice.`);
+    if (!['ISSUED', 'PARTIALLY_PAID'].includes(invoice.status)) {
+        throw new HttpError(409, `A payment cannot be recorded on a ${invoice.status.toLowerCase().replace('_', ' ')} invoice.`);
+    }
+
+    const balance = toCents(invoice.total) - toCents(invoice.amountPaid);
+    const cents = toCents(amount);
+
+    if (cents <= 0) throw new HttpError(400, 'Payment must be greater than zero.');
+    if (cents > balance) {
+        throw new HttpError(409, `Payment exceeds the outstanding balance of ${fromCents(balance).toFixed(2)}.`);
+    }
+
+    const paidAfter = toCents(invoice.amountPaid) + cents;
+    const payment = await tx.payment.create({
+        data: {
+            receiptNumber: options.receiptNumber || newNumber('RCT'),
+            ...(options.paidAt ? { paidAt: options.paidAt } : {}),
+            invoiceId,
+            amount: fromCents(cents),
+            method,
+            reference: reference || null,
+            receivedById: user.id
         }
+    });
 
-        const balance = toCents(invoice.total) - toCents(invoice.amountPaid);
-        const cents = toCents(amount);
-
-        if (cents <= 0) throw new HttpError(400, 'Payment must be greater than zero.');
-        if (cents > balance) {
-            throw new HttpError(409, `Payment exceeds the outstanding balance of ${fromCents(balance).toFixed(2)}.`);
+    await tx.invoice.update({
+        where: { id: invoiceId },
+        data: {
+            amountPaid: fromCents(paidAfter),
+            status: paidAfter === toCents(invoice.total) ? 'PAID' : 'PARTIALLY_PAID'
         }
+    });
 
-        const paidAfter = toCents(invoice.amountPaid) + cents;
-        const payment = await tx.payment.create({
-            data: {
-                receiptNumber: options.receiptNumber || newNumber('RCT'),
-                ...(options.paidAt ? { paidAt: options.paidAt } : {}),
-                invoiceId,
-                amount: fromCents(cents),
-                method,
-                reference: reference || null,
-                receivedById: user.id
-            }
-        });
+    return payment;
+}
 
-        await tx.invoice.update({
-            where: { id: invoiceId },
-            data: {
-                amountPaid: fromCents(paidAfter),
-                status: paidAfter === toCents(invoice.total) ? 'PAID' : 'PARTIALLY_PAID'
-            }
-        });
-
-        return payment;
-    }, TX_OPTIONS);
+async function recordPayment(invoiceId, payment, user, options = {}) {
+    return prisma.$transaction(tx => applyPayment(tx, invoiceId, payment, user, options), TX_OPTIONS);
 }
 
 async function cancelInvoice(id, reason) {
@@ -292,6 +297,7 @@ async function summary() {
 }
 
 module.exports = {
+    applyPayment,
     listInvoices,
     getInvoice,
     billableItems,

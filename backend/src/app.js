@@ -25,6 +25,9 @@ const appointmentRoutes = require('./modules/appointments/appointment.routes');
 const pharmacyRoutes = require('./modules/pharmacy/pharmacy.routes');
 const labRoutes = require('./modules/lab/lab.routes');
 const billingRoutes = require('./modules/billing/billing.routes');
+const documentRoutes = require('./modules/documents/documents.routes');
+const admissionRoutes = require('./modules/admissions/admissions.routes');
+const insuranceRoutes = require('./modules/insurance/insurance.routes');
 
 const app = express();
 
@@ -74,7 +77,7 @@ app.use('/api', rateLimit({
 
 // Health check. `modules` lists the route groups this running process has mounted,
 // so a backend that was started before a module existed is easy to spot.
-const MODULES = ['auth', 'patients', 'dashboard', 'staff', 'appointments', 'pharmacy', 'lab', 'billing'];
+const MODULES = ['auth', 'patients', 'dashboard', 'staff', 'appointments', 'pharmacy', 'lab', 'billing', 'documents', 'admissions', 'insurance'];
 const startedAt = new Date().toISOString();
 
 app.get('/api/health', (req, res) => {
@@ -96,6 +99,9 @@ app.use('/api/appointments', appointmentRoutes);
 app.use('/api/pharmacy', pharmacyRoutes);
 app.use('/api/lab', labRoutes);
 app.use('/api/billing', billingRoutes);
+app.use('/api/documents', documentRoutes);
+app.use('/api/admissions', admissionRoutes);
+app.use('/api/insurance', insuranceRoutes);
 
 // Unknown API routes and errors
 app.use('/api', notFoundHandler);

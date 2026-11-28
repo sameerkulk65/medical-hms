@@ -1,0 +1,111 @@
+const express = require('express');
+const { z } = require('zod');
+
+const service = require('./documents.service');
+const { authenticate } = require('../../middleware/auth.middleware');
+const { preventReadOnlyWrites } = require('../../middleware/permission.middleware');
+const { requirePasswordChangeCompleted } = require('../../middleware/password-change.middleware');
+const { validateUuidParam } = require('../../middleware/validate.middleware');
+const { recordAudit } = require('../../utils/audit');
+const { parse, paging, pageMeta } = require('../../utils/parse');
+
+const router = express.Router();
+
+router.param('id', validateUuidParam);
+router.param('patientId', validateUuidParam);
+router.use(authenticate);
+router.use(requirePasswordChangeCompleted);
+
+const optionalText = max => z.string().trim().max(max).optional().transform(value => value || null);
+const optionalId = z.string().uuid().optional().nullable().or(z.literal('').transform(() => null));
+
+function audit(req, action, entityId, summary) {
+    return recordAudit({ req, action, entityType: 'PatientDocument', entityId, summary });
+}
+
+router.get('/categories', (req, res) => {
+    res.json({ success: true, data: service.listCategories(), maxBytes: service.MAX_BYTES, accepted: ['PDF', 'JPG', 'JPEG', 'PNG'] });
+});
+
+router.get('/patient/:patientId', async (req, res) => {
+    const query = parse(paging.extend({
+        category: z.enum(service.CATEGORIES).optional(),
+        search: z.string().trim().max(100).optional(),
+        status: z.enum(['AVAILABLE', 'REMOVED']).optional()
+    }), req.query);
+
+    const { data, total } = await service.listForPatient(req.user, req.params.patientId, query);
+
+    audit(req, 'DOCUMENT_LIST', req.params.patientId, 'Patient documents listed');
+    res.json({ success: true, data, pagination: pageMeta(total, query) });
+});
+
+// The file travels as the raw request body (no multipart library needed):
+// Content-Type is the file type and X-File-Name carries the URL-encoded name.
+router.post(
+    '/patient/:patientId',
+    preventReadOnlyWrites,
+    express.raw({ type: service.ALLOWED_MIME, limit: service.MAX_BYTES }),
+    async (req, res) => {
+        const meta = parse(z.object({
+            category: z.enum(service.CATEGORIES),
+            title: optionalText(150),
+            description: optionalText(1000),
+            admissionId: optionalId,
+            patientInsuranceId: optionalId,
+            preAuthorizationId: optionalId,
+            claimId: optionalId
+        }), req.query);
+
+        const created = await service.upload(
+            req.user,
+            req.params.patientId,
+            meta,
+            { buffer: req.body, contentType: req.headers['content-type'], fileName: req.headers['x-file-name'] },
+            req
+        );
+
+        audit(req, 'DOCUMENT_UPLOAD', created.id, `Uploaded ${created.category}`);
+        res.status(201).json({ success: true, message: 'Document uploaded.', data: created });
+    }
+);
+
+router.get('/:id', async (req, res) => {
+    const detail = await service.getDetail(req.user, req.params.id, req);
+
+    res.json({ success: true, data: detail });
+});
+
+// Files are served only here, after the permission and patient-scope check.
+router.get('/:id/file', async (req, res) => {
+    const { disposition } = parse(z.object({ disposition: z.enum(['inline', 'attachment']).default('inline') }), req.query);
+    const file = await service.openFile(req.user, req.params.id, disposition === 'attachment' ? 'DOWNLOAD' : 'VIEW', req);
+
+    audit(req, disposition === 'attachment' ? 'DOCUMENT_DOWNLOAD' : 'DOCUMENT_VIEW', req.params.id, 'Document opened');
+
+    const asciiName = file.name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+
+    res.set({
+        'Content-Type': file.mime,
+        'Content-Length': String(file.size),
+        'Content-Disposition': `${disposition}; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'private, no-store',
+        'Content-Security-Policy': "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; frame-ancestors 'self'"
+    });
+
+    // Headers are set above; stop sendFile from adding public caching or an ETag.
+    res.sendFile(file.path, { cacheControl: false, etag: false, lastModified: false }, error => {
+        if (error && !res.headersSent) res.status(404).json({ success: false, message: 'The stored file could not be read.' });
+    });
+});
+
+router.delete('/:id', preventReadOnlyWrites, async (req, res) => {
+    const { reason } = parse(z.object({ reason: z.string().trim().min(3, 'A reason is required').max(300) }), req.body || {});
+    const removed = await service.remove(req.user, req.params.id, reason, req);
+
+    audit(req, 'DOCUMENT_REMOVE', removed.id, `Document removed: ${reason}`);
+    res.json({ success: true, message: 'Document removed.' });
+});
+
+module.exports = router;

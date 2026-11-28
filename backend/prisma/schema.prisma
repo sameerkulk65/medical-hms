@@ -88,6 +88,11 @@ model UserAccount {
   refundRequestedBy                 Refund[]                   @relation("RefundRequestedBy")
   shiftAssignmentCreatedBy          ShiftAssignment[]          @relation("ShiftCreatedBy")
   stockMovementCreatedBy            StockMovement[]            @relation("StockMovedBy")
+  insuranceVerifications            InsuranceVerification[]    @relation("VerificationBy")
+  preAuthsCreated                   PreAuthorization[]         @relation("PreAuthCreatedBy")
+  preAuthEvents                     PreAuthEvent[]             @relation("PreAuthEventBy")
+  claimsCreated                     InsuranceClaim[]           @relation("ClaimCreatedBy")
+  insuranceSettlements              InsuranceSettlement[]      @relation("SettlementRecordedBy")
   employee                          Employee?                  @relation(fields: [employeeId], references: [id], onDelete: Restrict)
   role                              Role                       @relation(fields: [roleId], references: [id])
   vitalSignRecordedBy               VitalSign[]                @relation("VitalRecordedBy")
@@ -212,6 +217,7 @@ model Document {
   prescriptionPdfs Prescription[]      @relation("PrescriptionPdf")
   dischargePdfs    DischargeSummary[]  @relation("DischargePdf")
   accessLogs       DocumentAccessLog[]
+  patientDocument  PatientDocument?
 
   @@unique([bucket, storageKey])
   @@index([category, status])
@@ -495,6 +501,8 @@ model Patient {
   prescriptions         Prescription[]
   recoveryLogs          RecoveryLog[]
   vitals                VitalSign[]
+  documents             PatientDocument[]
+  preAuthorizations     PreAuthorization[]
 
   @@index([lastName, firstName])
   @@index([phone])
@@ -527,6 +535,7 @@ model Admission {
   source               AdmissionSource           @default(OPD)
   reason               String?
   diagnosisOnAdmission String?
+  notes                String?
   status               AdmissionStatus           @default(ADMITTED)
   admittedAt           DateTime                  @default(now())
   dischargedAt         DateTime?
@@ -540,6 +549,8 @@ model Admission {
   emergencyCase        EmergencyCase?
   feedback             Feedback[]
   claims               InsuranceClaim[]
+  patientDocuments     PatientDocument[]
+  preAuthorizations    PreAuthorization[]
   invoices             Invoice[]
   labOrders            LabOrder[]
   nursingNotes         NursingNote[]
@@ -659,6 +670,7 @@ model Bed {
   id          String          @id @default(uuid()) @db.Uuid
   wardId      String          @db.Uuid
   bedNumber   String
+  roomNumber  String?
   status      BedStatus       @default(AVAILABLE)
   dailyRate   Decimal         @default(0) @db.Decimal(12, 2)
   isActive    Boolean         @default(true)
@@ -1215,33 +1227,45 @@ model Expense {
 }
 
 model InsuranceProvider {
-  id       String             @id @default(uuid()) @db.Uuid
-  name     String             @unique
-  code     String?            @unique
-  phone    String?
-  email    String?
-  address  String?
-  isActive Boolean            @default(true)
-  policies PatientInsurance[]
+  id             String             @id @default(uuid()) @db.Uuid
+  name           String             @unique
+  code           String?            @unique
+  phone          String?
+  email          String?
+  address        String?
+  supportContact String?
+  isActive       Boolean            @default(true)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @default(now()) @updatedAt
+  policies       PatientInsurance[]
 
   @@map("insurance_providers")
 }
 
 model PatientInsurance {
-  id            String            @id @default(uuid()) @db.Uuid
-  patientId     String            @db.Uuid
-  providerId    String            @db.Uuid
-  policyNumber  String
-  memberId      String?
-  planName      String?
-  coverageLimit Decimal?          @db.Decimal(12, 2)
-  validFrom     DateTime?         @db.Date
-  validTo       DateTime?         @db.Date
-  isPrimary     Boolean           @default(true)
-  isActive      Boolean           @default(true)
-  claims        InsuranceClaim[]
-  patient       Patient           @relation(fields: [patientId], references: [id])
-  provider      InsuranceProvider @relation(fields: [providerId], references: [id])
+  id                String                  @id @default(uuid()) @db.Uuid
+  patientId         String                  @db.Uuid
+  providerId        String                  @db.Uuid
+  policyNumber      String
+  memberId          String?
+  planName          String?
+  coverageLimit     Decimal?                @db.Decimal(12, 2)
+  validFrom         DateTime?               @db.Date
+  validTo           DateTime?               @db.Date
+  isPrimary         Boolean                 @default(true)
+  isActive          Boolean                 @default(true)
+  policyholderName  String?
+  relationship      String?
+  sumInsured        Decimal?                @db.Decimal(12, 2)
+  status            PolicyStatus            @default(ACTIVE)
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @default(now()) @updatedAt
+  claims            InsuranceClaim[]
+  verifications     InsuranceVerification[]
+  preAuthorizations PreAuthorization[]
+  documents         PatientDocument[]
+  patient           Patient                 @relation(fields: [patientId], references: [id])
+  provider          InsuranceProvider       @relation(fields: [providerId], references: [id])
 
   @@unique([providerId, policyNumber, patientId])
   @@index([patientId])
@@ -1261,7 +1285,17 @@ model InsuranceClaim {
   decidedAt           DateTime?
   rejectionReason     String?
   settlementReference String?
+  settledAt           DateTime?
+  amountReceived      Decimal               @default(0) @db.Decimal(12, 2)
+  preAuthorizationId  String?               @db.Uuid
+  notes               String?
+  createdById         String?               @db.Uuid
   createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @default(now()) @updatedAt
+  preAuthorization    PreAuthorization?     @relation(fields: [preAuthorizationId], references: [id], onDelete: Restrict)
+  createdBy           UserAccount?          @relation("ClaimCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  settlements         InsuranceSettlement[]
+  documents           PatientDocument[]
   events              InsuranceClaimEvent[]
   admission           Admission?            @relation(fields: [admissionId], references: [id], onDelete: Restrict)
   invoice             Invoice               @relation(fields: [invoiceId], references: [id])
@@ -1360,6 +1394,7 @@ model DischargeSummary {
   medicinesAdvised     String?
   followUpInstructions String?
   followUpDate         DateTime?          @db.Date
+  notes                String?
   dischargingDoctorId  String             @db.Uuid
   doctorName           String
   doctorRegNo          String
@@ -1582,6 +1617,7 @@ enum AdmissionSource {
 
 enum AdmissionStatus {
   ADMITTED
+  UNDER_TREATMENT
   DISCHARGED
   TRANSFERRED_OUT
   LEFT_AGAINST_ADVICE
@@ -1773,7 +1809,9 @@ enum ExpenseCategory {
 
 enum ClaimStatus {
   DRAFT
+  READY_FOR_SUBMISSION
   SUBMITTED
+  QUERY_RAISED
   UNDER_REVIEW
   APPROVED
   PARTIALLY_APPROVED
@@ -1882,6 +1920,14 @@ enum DocumentCategory {
   EMPLOYEE_PHOTO
   HOSPITAL_ASSET
   OTHER
+  PATIENT_ID
+  ADMISSION_FORM
+  ADMISSION_CARD
+  DISCHARGE_CARD
+  SCANNED_RECORD
+  INSURANCE_APPROVAL
+  INSURANCE_CLAIM
+  CONSENT_FORM
 }
 
 enum DocumentStatus {
@@ -1897,4 +1943,134 @@ enum DocumentAction {
   REPLACE
   REMOVE
   DENIED
+}
+
+enum PolicyStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+  SUSPENDED
+}
+
+enum PreAuthStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  PARTIALLY_APPROVED
+  REJECTED
+  MORE_INFO_REQUIRED
+}
+
+// A stored file attached to a patient (and optionally to an admission, policy,
+// pre-authorization or claim). The file itself is described by Document.
+model PatientDocument {
+  id                 String            @id @default(uuid()) @db.Uuid
+  patientId          String            @db.Uuid
+  documentId         String            @unique @db.Uuid
+  title              String
+  description        String?
+  admissionId        String?           @db.Uuid
+  patientInsuranceId String?           @db.Uuid
+  preAuthorizationId String?           @db.Uuid
+  claimId            String?           @db.Uuid
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @default(now()) @updatedAt
+  admission          Admission?        @relation(fields: [admissionId], references: [id], onDelete: Restrict)
+  claim              InsuranceClaim?   @relation(fields: [claimId], references: [id], onDelete: Restrict)
+  document           Document          @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  patient            Patient           @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  patientInsurance   PatientInsurance? @relation(fields: [patientInsuranceId], references: [id], onDelete: Restrict)
+  preAuthorization   PreAuthorization? @relation(fields: [preAuthorizationId], references: [id], onDelete: Restrict)
+
+  @@index([patientId, createdAt])
+  @@index([admissionId])
+  @@index([claimId])
+  @@index([patientInsuranceId])
+  @@index([preAuthorizationId])
+  @@map("patient_documents")
+}
+
+// A staff member's record of checking a policy. This is NOT a live insurer check.
+model InsuranceVerification {
+  id                 String           @id @default(uuid()) @db.Uuid
+  patientInsuranceId String           @db.Uuid
+  isPolicyValid      Boolean
+  coverageAvailable  Boolean
+  isEligible         Boolean
+  notes              String?
+  verifiedById       String?          @db.Uuid
+  verifiedAt         DateTime         @default(now())
+  patientInsurance   PatientInsurance @relation(fields: [patientInsuranceId], references: [id], onDelete: Restrict)
+  verifiedBy         UserAccount?     @relation("VerificationBy", fields: [verifiedById], references: [id], onDelete: Restrict)
+
+  @@index([patientInsuranceId, verifiedAt])
+  @@map("insurance_verifications")
+}
+
+model PreAuthorization {
+  id                     String            @id @default(uuid()) @db.Uuid
+  preAuthNumber          String            @unique
+  patientId              String            @db.Uuid
+  patientInsuranceId     String            @db.Uuid
+  admissionId            String?           @db.Uuid
+  requestedTreatment     String
+  estimatedCost          Decimal           @db.Decimal(12, 2)
+  requestedAmount        Decimal           @db.Decimal(12, 2)
+  approvedAmount         Decimal?          @db.Decimal(12, 2)
+  status                 PreAuthStatus     @default(DRAFT)
+  authorizationReference String?
+  requestedAt            DateTime          @default(now())
+  decidedAt              DateTime?
+  decisionNotes          String?
+  createdById            String?           @db.Uuid
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @default(now()) @updatedAt
+  admission              Admission?        @relation(fields: [admissionId], references: [id], onDelete: Restrict)
+  createdBy              UserAccount?      @relation("PreAuthCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  patient                Patient           @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  patientInsurance       PatientInsurance  @relation(fields: [patientInsuranceId], references: [id], onDelete: Restrict)
+  events                 PreAuthEvent[]
+  claims                 InsuranceClaim[]
+  documents              PatientDocument[]
+
+  @@index([patientId])
+  @@index([patientInsuranceId])
+  @@index([status])
+  @@map("insurance_preauthorizations")
+}
+
+model PreAuthEvent {
+  id        String           @id @default(uuid()) @db.Uuid
+  preAuthId String           @db.Uuid
+  status    PreAuthStatus
+  note      String?
+  byId      String?          @db.Uuid
+  createdAt DateTime         @default(now())
+  by        UserAccount?     @relation("PreAuthEventBy", fields: [byId], references: [id], onDelete: Restrict)
+  preAuth   PreAuthorization @relation(fields: [preAuthId], references: [id], onDelete: Restrict)
+
+  @@index([preAuthId, createdAt])
+  @@map("insurance_preauth_events")
+}
+
+// Money received from an insurer against a claim. Each receipt is also recorded
+// as an INSURANCE payment on the invoice (paymentId).
+model InsuranceSettlement {
+  id                   String         @id @default(uuid()) @db.Uuid
+  claimId              String         @db.Uuid
+  amount               Decimal        @db.Decimal(12, 2)
+  receivedAt           DateTime       @default(now())
+  transactionReference String
+  paymentMode          String?
+  details              String?
+  paymentId            String?        @db.Uuid
+  recordedById         String?        @db.Uuid
+  createdAt            DateTime       @default(now())
+  claim                InsuranceClaim @relation(fields: [claimId], references: [id], onDelete: Restrict)
+  recordedBy           UserAccount?   @relation("SettlementRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict)
+
+  @@unique([claimId, transactionReference])
+  @@index([claimId])
+  @@map("insurance_settlements")
 }
