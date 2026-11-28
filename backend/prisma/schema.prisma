@@ -65,6 +65,7 @@ model UserAccount {
   bedStatusLogChangedBy             BedStatusLog[]             @relation("BedStatusChangedBy")
   preference                        DashboardPreference?
   documentUploadedBy                Document[]                 @relation("DocumentUploader")
+  documentAccessLogs                DocumentAccessLog[]        @relation("DocumentAccessUser")
   emergencyCaseCreatedBy            EmergencyCase[]            @relation("EmergencyCreatedBy")
   employmentHistoryChangedBy        EmploymentHistory[]        @relation("HistoryChangedBy")
   expenseRecordedBy                 Expense[]                  @relation("ExpenseRecordedBy")
@@ -141,20 +142,21 @@ model AuditLog {
 }
 
 model HospitalSettings {
-  id             String   @id @default("singleton")
-  name           String   @default("Medicare HMS")
+  id             String    @id @default("singleton")
+  name           String    @default("Medicare HMS")
   legalName      String?
   address        String?
   phone          String?
   email          String?
-  logoDocId      String?  @db.Uuid
-  currency       String   @default("INR")
-  timezone       String   @default("Asia/Kolkata")
+  logoDocId      String?   @db.Uuid
+  currency       String    @default("INR")
+  timezone       String    @default("Asia/Kolkata")
   taxNumber      String?
-  lowStockMin    Int      @default(200)
-  goodStockMin   Int      @default(500)
-  expiryWarnDays Int      @default(60)
-  updatedAt      DateTime @updatedAt
+  lowStockMin    Int       @default(200)
+  goodStockMin   Int       @default(500)
+  expiryWarnDays Int       @default(60)
+  updatedAt      DateTime  @updatedAt
+  logoDoc        Document? @relation("HospitalLogo", fields: [logoDocId], references: [id], onDelete: Restrict)
 
   @@map("hospital_settings")
 }
@@ -188,20 +190,49 @@ model NumberSequence {
 }
 
 model Document {
-  id             String             @id @default(uuid()) @db.Uuid
-  storageKey     String             @unique
-  fileName       String
-  mimeType       String
-  sizeBytes      Int
-  sha256         String
-  uploadedById   String?            @db.Uuid
-  createdAt      DateTime           @default(now())
-  uploadedBy     UserAccount?       @relation("DocumentUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
-  employeeDocs   EmployeeDocument[]
-  employeePhotos Employee[]         @relation("EmployeePhoto")
-  medicalReports MedicalReport[]
+  id               String              @id @default(uuid()) @db.Uuid
+  storageProvider  String              @default("supabase")
+  bucket           String
+  storageKey       String
+  category         DocumentCategory
+  status           DocumentStatus      @default(AVAILABLE)
+  fileName         String
+  mimeType         String
+  sizeBytes        Int
+  sha256           String
+  uploadedById     String?             @db.Uuid
+  createdAt        DateTime            @default(now())
+  removedAt        DateTime?
+  removeReason     String?
+  uploadedBy       UserAccount?        @relation("DocumentUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+  employeeDocs     EmployeeDocument[]
+  employeePhotos   Employee[]          @relation("EmployeePhoto")
+  medicalReports   MedicalReport[]
+  hospitalLogos    HospitalSettings[]  @relation("HospitalLogo")
+  prescriptionPdfs Prescription[]      @relation("PrescriptionPdf")
+  dischargePdfs    DischargeSummary[]  @relation("DischargePdf")
+  accessLogs       DocumentAccessLog[]
 
+  @@unique([bucket, storageKey])
+  @@index([category, status])
+  @@index([sha256])
   @@map("documents")
+}
+
+model DocumentAccessLog {
+  id         String         @id @default(uuid()) @db.Uuid
+  documentId String         @db.Uuid
+  userId     String?        @db.Uuid
+  action     DocumentAction
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime       @default(now())
+  document   Document       @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  user       UserAccount?   @relation("DocumentAccessUser", fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([documentId, createdAt])
+  @@index([userId, createdAt])
+  @@map("document_access_logs")
 }
 
 model Employee {
@@ -756,6 +787,8 @@ model Prescription {
   followUpDate       DateTime?          @db.Date
   status             PrescriptionStatus @default(ISSUED)
   issuedAt           DateTime           @default(now())
+  pdfDocumentId      String?            @db.Uuid
+  pdfDocument        Document?          @relation("PrescriptionPdf", fields: [pdfDocumentId], references: [id], onDelete: Restrict)
   sales              PharmacySale[]
   items              PrescriptionItem[]
   admission          Admission?         @relation(fields: [admissionId], references: [id], onDelete: Restrict)
@@ -1331,6 +1364,8 @@ model DischargeSummary {
   doctorName           String
   doctorRegNo          String
   createdAt            DateTime           @default(now())
+  pdfDocumentId        String?            @db.Uuid
+  pdfDocument          Document?          @relation("DischargePdf", fields: [pdfDocumentId], references: [id], onDelete: Restrict)
   admission            Admission          @relation(fields: [admissionId], references: [id])
   dischargingDoctor    DoctorProfile      @relation(fields: [dischargingDoctorId], references: [employeeId])
 
@@ -1835,4 +1870,31 @@ enum Severity {
   INFO
   WARNING
   CRITICAL
+}
+
+enum DocumentCategory {
+  MEDICAL_REPORT
+  PRESCRIPTION
+  LAB_DOCUMENT
+  DISCHARGE_SUMMARY
+  INSURANCE_DOCUMENT
+  EMPLOYEE_DOCUMENT
+  EMPLOYEE_PHOTO
+  HOSPITAL_ASSET
+  OTHER
+}
+
+enum DocumentStatus {
+  AVAILABLE
+  QUARANTINED
+  REMOVED
+}
+
+enum DocumentAction {
+  UPLOAD
+  VIEW
+  DOWNLOAD
+  REPLACE
+  REMOVE
+  DENIED
 }

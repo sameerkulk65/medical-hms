@@ -27,7 +27,7 @@ Admissions and beds, pharmacy, laboratory, billing and insurance, emergency and 
 
 ## Known issues (headline items)
 
-1. `schema.prisma` is behind the second migration (`20261125090000_document_storage_security`): the document-storage models, enums and columns are missing from the schema. Do not run `prisma migrate dev` until this is reconciled.
+1. (Resolved in Phase 1) `schema.prisma` now includes the document-storage changes from migration `20261125090000_document_storage_security`. `schema-backup.prisma` is a stale design copy and should not be used. Whether the migrations are applied to Neon is still unverified.
 2. New staff cannot log in (no account-creation endpoint).
 3. `ASSIGNED`/`OWN` permission scopes are only partly enforced.
 4. Appointment double-booking protection is incomplete.
