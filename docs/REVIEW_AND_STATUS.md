@@ -88,3 +88,12 @@ There is no document upload, download or storage code in the backend (no routes,
 Database design: substantial, reconciliation with migrations needed.
 Application: partly built, usable for development only.
 Production or real patient data: not ready.
+
+## Update 2026-11-28 (later): modules, documents, admissions, insurance
+
+- **Endpoint errors:** the 61 frontend API calls all match mounted backend routes. "API endpoint not found" on newer modules came from an older backend process still holding port 5000. `npm start` now detects busy ports reliably on Windows, verifies `/api/health` lists every module, and `npm run stop` ends old copies.
+- **Added:** pharmacy, laboratory, billing, doctor/nurse directory with availability, patient documents (private local storage, content-checked uploads, access log), admissions with bed locking and transfers, discharge summaries (printable), insurance (providers, policies, staff-recorded eligibility, pre-authorizations, claims, settlements posted to invoices as INSURANCE payments).
+- **Migrations 3 and 4** (additive only): enum values; `patient_documents`, `insurance_verifications`, `insurance_preauthorizations`, `insurance_preauth_events`, `insurance_settlements`, new columns on admissions, beds, discharge summaries, providers, policies and claims, plus delete-protection triggers, amount checks and a one-open-admission-per-patient index.
+- **Demo data:** `npm run seed:demo` (idempotent, guarded).
+- **Tests:** 68 backend tests against an in-memory fake database. Real-database behaviour is checked separately by running the application against Neon.
+- **Still open:** nurse and "assigned" scopes for non-doctors, staff login accounts, emergency/ambulance/inventory/analytics modules, virus scanning of uploads, production hardening.

@@ -1,65 +1,169 @@
 # Medicare HMS V2
 
-Hospital management system: Node.js/Express + Prisma + PostgreSQL (Neon) backend, React 19 + Vite frontend.
+A hospital management system: patients, appointments, admissions and discharge, doctors and nurses, pharmacy, laboratory, billing, insurance and patient documents, with role-based access.
 
-> **Status: partial, in active development. Not suitable for real patient data.**
-> Last status review: 2026-11-28 (Phase 0 audit). See `docs/REVIEW_AND_STATUS.md` for the full findings.
+> **Status: a complete demonstration build. Not for real patient data** until a security, privacy and clinical review has been done (see "Limitations").
 
-## What works today
+## Technology
 
-Backend (`backend/src`, registered in `server.js`):
+| Part | Stack |
+|---|---|
+| Backend | Node.js, Express 5, Prisma 6.19, PostgreSQL (Neon), JWT (access token + rotating refresh cookie), Zod, bcrypt |
+| Frontend | React 19, Vite (no router or UI library: a small hash router and shared components) |
+| Database | PostgreSQL, 78 tables, versioned Prisma migrations |
+| Tests | `node:test` with an in-memory fake database |
 
-| Module | Routes | Notes |
-|---|---|---|
-| Auth | `/api/auth` login, refresh, logout, me, change-password | JWT access token + rotating refresh cookie, bcrypt, lockout, forced first-login password change |
-| Patients | `/api/patients` list, get, create, update, archive | Archive only, no hard delete |
-| Staff | `/api/staff` list, create, departments | Creates doctor/nurse records only; does **not** create a login account |
-| Appointments | `/api/appointments` list, get, book, edit, cancel, reschedule, status, doctors | No frontend screen yet |
-| Dashboard | `/api/dashboard` | Counts and recent patients |
+## Quick start
 
-Frontend (`frontend/frontend`): login, mandatory password change, dashboard, patients, staff. There is no appointments screen.
+Requires Node.js 20 or newer and a PostgreSQL database (the project uses Neon).
 
-Database: 72-table PostgreSQL schema (`backend/prisma/schema.prisma`), 9 roles / 74 permissions (`permissions.matrix.json`), and SQL safety rules (`docs/manual-constraints.sql`, embedded in the second migration).
+```powershell
+npm run setup
+```
 
-## Not built yet
+Create `backend/.env` (see "Environment"), apply the database migrations, then:
 
-Admissions and beds, pharmacy, laboratory, billing and insurance, emergency and ambulance, HR (attendance, leave), notifications, document upload, CI.
+```powershell
+npm start
+```
 
-## Known issues (headline items)
+- Frontend: <http://localhost:5173>
+- Backend health: <http://localhost:5000/api/health>
 
-1. (Resolved in Phase 1) `schema.prisma` now includes the document-storage changes from migration `20261125090000_document_storage_security`. `schema-backup.prisma` is a stale design copy and should not be used. Whether the migrations are applied to Neon is still unverified.
-2. New staff cannot log in (no account-creation endpoint).
-3. (Mostly resolved in Phase 2) Permission scopes, appointment race conditions, audit logging and the hardcoded URLs. Remaining items, including the database-level overlap rule that needs a migration, are listed in `docs/REVIEW_AND_STATUS.md`.
-4. Sessions are lost on page reload; there is no appointments screen.
+`npm start` runs both servers, refuses to start if port 5000 or 5173 is already in use (and names the process), and checks that the backend answering on 5000 is the one it just started. If an old copy is still running:
 
-## Configuration (backend/.env, never committed)
+```powershell
+npm run stop
+```
 
-Required: `DATABASE_URL`, `JWT_ACCESS_SECRET` (long random value). Also used: `DIRECT_URL` (migrations), `PORT`. Optional: `CORS_ORIGINS` (comma-separated origins; a built-in development list is used if unset), `TRUST_PROXY` (number of reverse-proxy hops), `HOSPITAL_TIMEZONE` (default `Asia/Kolkata`). Frontend: `VITE_API_URL`.
+## Environment (`backend/.env`, never committed)
 
-## Checks
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | Pooled Neon connection string (required) |
+| `DIRECT_URL` | Direct (non-pooled) connection string, used by migrations |
+| `JWT_ACCESS_SECRET` | Long random value, at least 32 characters (required) |
+| `JWT_REFRESH_SECRET` | Long random value |
+| `PORT` | Backend port (default 5000) |
+| `CORS_ORIGINS` | Optional, comma-separated. A development list is used if unset |
+| `TRUST_PROXY` | Optional, number of reverse-proxy hops |
+| `HOSPITAL_TIMEZONE` | Optional, default `Asia/Kolkata` |
+| `DOCUMENT_STORAGE_DIR` | Optional, where uploaded patient files are kept (default `backend/storage/patient-documents`) |
 
-From `backend/`: `npm run check` (syntax) and `npm test` (uses a fake database; never touches `.env` or Neon).
+The frontend calls the same-origin `/api`, which Vite forwards to the backend in development. Set `VITE_API_URL` (a full URL ending in `/api`) only if the API is hosted elsewhere.
+
+## Database
+
+Run these from `backend/` (or use the root shortcuts).
+
+```powershell
+npm run prisma:status
+```
+
+```powershell
+npm run prisma:deploy
+```
+
+- Use only `migrate deploy` on the Neon database. Never `migrate dev`, `migrate reset` or `db push`.
+- There are four migrations. They only ever add: nothing is dropped. Delete protection and audit rules are enforced in the database itself (records are archived or changed in status, never deleted).
+- First-time roles, permissions and departments:
+
+```powershell
+npm run seed:system
+```
+
+```powershell
+node prisma/seed/departments-seed.js
+```
+
+## Administrator login
+
+Create the first administrator. The password is typed at a hidden prompt (so characters such as `$` are never altered by the shell):
+
+```powershell
+$env:BOOTSTRAP_ADMIN_EMAIL="admin@hospital.me"; $env:BOOTSTRAP_ADMIN_NAME="System Administrator"
+```
+
+```powershell
+node prisma/seed/bootstrap-admin.js
+```
+
+The first sign-in requires a password change. To reset an administrator password later: `node prisma/seed/reset-admin-password.js admin@hospital.me`.
+
+## Demonstration data
+
+```powershell
+npm run seed:demo
+```
+
+Adds fictional records: 15 patients, 6 doctors, 8 nurses, 15 appointments, 15 medicines with stock, 10 lab tests and 8 lab orders, 5 prescriptions, 10 invoices with payments, 4 wards with 18 beds, 5 insurers, 10 policies, 5 admissions (3 discharged), 5 pre-authorizations, 5 claims, and 8 placeholder documents.
+
+- Safe to run repeatedly: every record has a fixed `DEMO` identifier and is created only if missing. Nothing is deleted or changed, and the administrator account is never touched.
+- It refuses production, asks you to type the database name (or pass `--yes`), and prints only the database name and a masked host.
+- `npm run seed:demo -- --check` shows what exists and writes nothing.
+- Records are created through the application's own services, so stock, invoice totals, bed occupancy and insurance rules are applied to demo data too.
+- Against a remote database it can take several minutes.
+
+## Modules
+
+| Module | What it does |
+|---|---|
+| Dashboard | Live counts and recent activity from the database |
+| Patients | Register, search, edit, archive; profile with history, documents, admissions and insurance |
+| Appointments | Book, reschedule, cancel, track status; doctor availability; conflicts prevented |
+| Admissions | Admit with ward, room and bed; bed locking; bed moves; wards and beds management |
+| Discharge Management | Discharge summary, history, printable summary |
+| Doctors / Nurses | Directory, profiles, weekly availability |
+| Pharmacy | Medicines, categories, stock receipts and adjustments, prescriptions, first-expiry-first-out dispensing |
+| Laboratory | Test catalogue, orders, sample collection, results, verification |
+| Billing | Invoices from real charges, payments, balances (overpayment refused) |
+| Insurance | Providers, policies, staff-recorded eligibility, pre-authorizations, claims, settlements |
+| Patient documents | Upload PDF/JPG/PNG (file picker or phone camera), preview, download, history, private storage |
+
+Insurance is an **internal workflow**. Nothing is sent to an insurer, and eligibility is recorded by staff, not checked live. External submission needs an authorised insurer integration.
+
+## Roles
+
+Access is enforced by the backend on every request (see `docs/PERMISSIONS.md` and `backend/prisma/permissions.matrix.json`). Roles: Super Admin, Hospital Admin, Doctor, Nurse, Receptionist, Pharmacist, Lab Technician, Accountant (billing), HR Manager. The sidebar only shows what a role may open, but hiding is cosmetic.
+
+Patient documents are checked per category: clinical files follow the `reports` permissions, admission and discharge files follow admissions and discharge, insurance files follow insurance. Only an administrator can remove a document, and removal keeps the record. Every upload, view, download, denial and removal is logged.
+
+## Tests
+
+From `backend/`:
+
+```powershell
+npm run check
+```
+
+```powershell
+npm test
+```
+
+The tests use an in-memory fake database, so they cover routes, permissions and business rules, **not** real PostgreSQL behaviour. They never read `.env` or contact Neon. The frontend build check is `npm run build` from the project root.
+
+## Troubleshooting
+
+- **"API endpoint not found" on Pharmacy, Laboratory, Billing, Admissions, Insurance**: an old backend process is still on port 5000. Run `npm run stop`, then `npm start`. `http://localhost:5000/api/health` lists the modules the running backend has.
+- **Slow first screens**: a remote database costs about 300 ms per query and several seconds per new connection. The backend opens a few connections at startup (`DB_WARM_CONNECTIONS`, default 4).
+- **`prisma generate` fails with EPERM on Windows**: a server is holding the engine file. Stop it first.
+
+## Limitations
+
+- Nurses and other roles limited to "assigned" records see no patients: the assigned rule exists for doctors only.
+- Staff cannot yet sign in (no account-creation screen); nurse-to-patient assignment is not built.
+- Emergency, ambulance, inventory/supplier, notifications and analytics modules from the original design are not built.
+- Uploaded files are not virus-scanned. They are validated by content type and kept private on the server's disk, which must be backed up with the database.
+- The Neon database and the stored files are a development setup. A production deployment needs backups, HTTPS, hardening and a compliance review.
 
 ## Folder guide
 
-- `backend/` Express API, Prisma schema, migrations, seeds, read-only SQL checks.
-- `frontend/frontend/` the React/Vite app that is actually used. `frontend/` itself also holds an unused TypeScript Vite starter.
-- `docs/` database design, permissions, folder structure, manual SQL constraints, status review.
-- `legacy-v1/` the original MongoDB application, preserved unchanged and not connected to v2.
-- `START-MEDICARE.ps1` launcher (installs missing dependencies, generates the Prisma client, runs a read-only `migrate status`, starts both servers).
-
-## Safety rules
-
-1. Secrets live only in `backend/.env`, which is git-ignored. Never commit, share or paste it. `backend/.env.example` holds placeholders only.
-2. Never run `prisma migrate dev`, `migrate reset` or `db push` against the Neon database. Apply migrations only with `npx prisma migrate deploy`, after review and a backup.
-3. Records are archived or status-changed, never deleted. Database triggers enforce this on key tables.
-4. Keep the original MongoDB database and the v1 ZIP as separate backups.
-5. Complete security, privacy, compliance, backup and clinical review before any real patient data is used.
+- `backend/` Express API, Prisma schema and migrations, seeds, SQL checks, tests
+- `frontend/frontend/` the React app (`frontend/` also holds an unused TypeScript starter)
+- `scripts/` `npm start` / `npm run stop` helpers
+- `docs/` design, permissions, status review
+- `legacy-v1/` the original MongoDB application, kept unchanged and unconnected
 
 ## Source control
 
-Git was initialised on 2026-11-28 with a baseline commit of the code exactly as received. Work happens on branches; `main` holds the baseline. A file backup (without `.env` or `node_modules`) was also taken before any changes.
-
-## Original v1 provenance
-
-The files under `legacy-v1/` were extracted from the supplied `medicare-hms.zip` (SHA-256 `e4551ff6f5cc5f87f8d0db125f97c0eaefb1fac1862be5e613f851845fa8af86`).
+Work happens on branches, committed in logical steps. File backups taken before major changes are in `.backups/` (git-ignored).
