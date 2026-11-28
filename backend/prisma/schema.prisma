@@ -92,6 +92,7 @@ model UserAccount {
   preAuthsCreated                   PreAuthorization[]         @relation("PreAuthCreatedBy")
   preAuthEvents                     PreAuthEvent[]             @relation("PreAuthEventBy")
   claimsCreated                     InsuranceClaim[]           @relation("ClaimCreatedBy")
+  passwordResetTokens               PasswordResetToken[]
   insuranceSettlements              InsuranceSettlement[]      @relation("SettlementRecordedBy")
   employee                          Employee?                  @relation(fields: [employeeId], references: [id], onDelete: Restrict)
   role                              Role                       @relation(fields: [roleId], references: [id])
@@ -1487,6 +1488,7 @@ enum RoleKey {
   LAB_TECHNICIAN
   ACCOUNTANT
   HR_MANAGER
+  PATIENT
 }
 
 enum PermissionScope {
@@ -2073,4 +2075,21 @@ model InsuranceSettlement {
   @@unique([claimId, transactionReference])
   @@index([claimId])
   @@map("insurance_settlements")
+}
+
+// Single-use password reset links. Only a hash of the token is stored, never the token.
+model PasswordResetToken {
+  id          String      @id @default(uuid()) @db.Uuid
+  userId      String      @db.Uuid
+  tokenHash   String      @unique
+  expiresAt   DateTime
+  usedAt      DateTime?
+  requestedIp String?
+  userAgent   String?
+  createdAt   DateTime    @default(now())
+  user        UserAccount @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, createdAt])
+  @@index([expiresAt])
+  @@map("password_reset_tokens")
 }

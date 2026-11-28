@@ -50,7 +50,62 @@ const changePasswordSchema = z.object({
     }
 );
 
+// Shared password rule for registration and reset (same as changing a password)
+const newPasswordField = z
+    .string()
+    .min(12, 'Password must contain at least 12 characters')
+    .refine(
+        value => Buffer.byteLength(value, 'utf8') <= MAX_PASSWORD_BYTES,
+        'Password is too long (maximum 72 bytes)'
+    );
+
+const emailField = z
+    .string()
+    .trim()
+    .email('Please enter a valid email address')
+    .max(254)
+    .transform(value => value.toLowerCase());
+
+const registerSchema = z.object({
+    fullName: z
+        .string()
+        .trim()
+        .min(2, 'Enter your full name')
+        .max(100, 'Name is too long')
+        .refine(value => /^\p{L}[\p{L}\p{M} .'-]*$/u.test(value), 'Use letters, spaces, dots, hyphens and apostrophes only'),
+    email: emailField,
+    password: newPasswordField,
+    confirmPassword: z.string().min(1, 'Please confirm your password')
+}).refine(data => data.password === data.confirmPassword, {
+    message: 'Passwords do not match',
+    path: ['confirmPassword']
+});
+
+const forgotPasswordSchema = z.object({ email: emailField });
+
+const resetTokenField = z
+    .string()
+    .trim()
+    .min(20, 'This reset link is not valid')
+    .max(200, 'This reset link is not valid')
+    .regex(/^[A-Za-z0-9_-]+$/, 'This reset link is not valid');
+
+const verifyResetSchema = z.object({ token: resetTokenField });
+
+const resetPasswordSchema = z.object({
+    token: resetTokenField,
+    newPassword: newPasswordField,
+    confirmPassword: z.string().min(1, 'Please confirm your new password')
+}).refine(data => data.newPassword === data.confirmPassword, {
+    message: 'Passwords do not match',
+    path: ['confirmPassword']
+});
+
 module.exports = {
     loginSchema,
-    changePasswordSchema
+    changePasswordSchema,
+    registerSchema,
+    forgotPasswordSchema,
+    verifyResetSchema,
+    resetPasswordSchema
 };

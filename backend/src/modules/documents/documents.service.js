@@ -243,15 +243,16 @@ async function ensureLinks(patientId, { admissionId, patientInsuranceId, preAuth
 }
 
 async function listForPatient(user, patientId, { category, search, status, page, limit, admissionId, claimId, patientInsuranceId, preAuthorizationId }) {
-    const patient = await prisma.patient.findUnique({ where: { id: patientId }, select: { id: true } });
-
-    if (!patient) throw new HttpError(404, 'Patient not found.');
-
+    // Permission first: a caller with no access learns nothing about whether the patient exists.
     const allowed = await accessibleCategories(user, 'read', patientId);
 
     if (allowed.length === 0) {
         throw new HttpError(403, 'You do not have permission to view this patient\'s documents.');
     }
+
+    const patient = await prisma.patient.findUnique({ where: { id: patientId }, select: { id: true } });
+
+    if (!patient) throw new HttpError(404, 'Patient not found.');
 
     if (category && !allowed.includes(category)) {
         throw new HttpError(403, 'You do not have permission to view documents in this category.');
@@ -294,14 +295,14 @@ async function listForPatient(user, patientId, { category, search, status, page,
 }
 
 async function upload(user, patientId, meta, file, req) {
+    if (!(await canAccess(user, meta.category, 'upload', patientId))) {
+        throw new HttpError(403, 'You do not have permission to upload this kind of document for this patient.');
+    }
+
     const patient = await prisma.patient.findUnique({ where: { id: patientId }, select: { id: true, archivedAt: true } });
 
     if (!patient) throw new HttpError(404, 'Patient not found.');
     if (patient.archivedAt) throw new HttpError(409, 'Documents cannot be added to an archived patient.');
-
-    if (!(await canAccess(user, meta.category, 'upload', patientId))) {
-        throw new HttpError(403, 'You do not have permission to upload this kind of document for this patient.');
-    }
 
     const checked = validateUpload(file);
 

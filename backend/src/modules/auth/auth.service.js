@@ -5,6 +5,7 @@ const crypto = require('crypto');
 
 const { HttpError } = require('../../utils/http-error');
 const { recordAudit } = require('../../utils/audit');
+const { deviceClass, emailTag } = require('../../utils/device');
 
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOCK_DURATION_MINUTES = 15;
@@ -156,6 +157,15 @@ async function login(email, password, req) {
     const passwordMatches = await bcrypt.compare(password, hashToCompare);
 
     if (!user) {
+        // Recorded so a deployment problem (wrong database, mistyped address) is
+        // visible. Only a short tag of the address is kept, never the address.
+        await recordAudit({
+            req,
+            action: 'LOGIN_FAILED_UNKNOWN',
+            entityType: 'UserAccount',
+            summary: `No account for address tag ${emailTag(email)} (from ${deviceClass(req)})`
+        });
+
         throw invalidCredentials();
     }
 
@@ -216,8 +226,8 @@ async function login(email, password, req) {
             entityType: 'UserAccount',
             entityId: user.id,
             summary: locked
-                ? `Account locked after ${MAX_LOGIN_ATTEMPTS} failed attempts`
-                : 'Incorrect password'
+                ? `Account locked after ${MAX_LOGIN_ATTEMPTS} failed attempts (from ${deviceClass(req)})`
+                : `Incorrect password (from ${deviceClass(req)})`
         });
 
         throw invalidCredentials();

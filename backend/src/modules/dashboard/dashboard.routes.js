@@ -18,6 +18,22 @@ router.get(
     requirePasswordChangeCompleted,
     async (req, res, next) => {
         try {
+            // A signed-in account with no permissions at all (for example a
+            // self-registered one) must not see hospital statistics.
+            if (req.user.permissions.length === 0) {
+                return res.json({
+                    success: true,
+                    data: {
+                        restricted: true,
+                        totalPatients: 0,
+                        totalDoctors: 0,
+                        totalNurses: 0,
+                        todayAppointments: 0,
+                        recentPatients: []
+                    }
+                });
+            }
+
             // "Today" is the hospital's local day, not the server's.
             const { start, end } = dayRangeInTimeZone();
 

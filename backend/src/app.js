@@ -7,10 +7,20 @@ const morgan = require('morgan');
 const cookieParser = require('cookie-parser');
 const rateLimit = require('express-rate-limit');
 
+const fs = require('fs');
+const path = require('path');
+
 const {
     getAllowedOrigins,
-    getTrustProxy
+    getTrustProxy,
+    getCookieOptions,
+    publicRegistrationEnabled,
+    isMailConfigured,
+    databaseFingerprint
 } = require('./config/env');
+
+const frontendDist = path.resolve(process.env.FRONTEND_DIST || path.join(__dirname, '..', '..', 'frontend', 'frontend', 'dist'));
+const frontendServed = String(process.env.SERVE_FRONTEND || '').toLowerCase() === 'true' && fs.existsSync(path.join(frontendDist, 'index.html'));
 
 const {
     notFoundHandler,
@@ -34,15 +44,26 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', getTrustProxy());
 
-// Security headers
-app.use(helmet());
+// Security headers. The policy allows blob: images and frames because the
+// document viewer previews files it fetched with the user's token, and it does
+// not force http to https, so a plain-HTTP internal deployment still loads.
+app.use(helmet({
+    contentSecurityPolicy: {
+        useDefaults: true,
+        directives: {
+            'img-src': ["'self'", 'data:', 'blob:'],
+            'frame-src': ["'self'", 'blob:'],
+            'upgrade-insecure-requests': null
+        }
+    }
+}));
 
 // CORS
 app.use(cors({
     origin: getAllowedOrigins(),
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization']
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-File-Name']
 }));
 
 // Request logging. The query string is left out because it can contain
@@ -80,14 +101,47 @@ app.use('/api', rateLimit({
 const MODULES = ['auth', 'patients', 'dashboard', 'staff', 'appointments', 'pharmacy', 'lab', 'billing', 'documents', 'admissions', 'insurance'];
 const startedAt = new Date().toISOString();
 
-app.get('/api/health', (req, res) => {
-    res.status(200).json({
+// The configuration part of the answer holds no secrets: booleans, the cookie
+// mode, and a short tag of the database (host and name only) so that a deployed
+// server and a local one can be compared. `?deep=1` also tests the database.
+app.get('/api/health', async (req, res) => {
+    const cookie = getCookieOptions();
+    const body = {
         success: true,
         message: 'Medicare HMS V2 backend is running',
         modules: MODULES,
         startedAt,
-        timestamp: new Date().toISOString()
-    });
+        timestamp: new Date().toISOString(),
+        environment: process.env.NODE_ENV || 'development',
+        config: {
+            databaseTag: databaseFingerprint(),
+            corsConfigured: Boolean(process.env.CORS_ORIGINS),
+            trustProxy: getTrustProxy(),
+            cookie: { sameSite: cookie.sameSite, secure: cookie.secure },
+            registrationEnabled: publicRegistrationEnabled(),
+            passwordResetEmailConfigured: isMailConfigured(),
+            servesFrontend: frontendServed
+        }
+    };
+
+    if (req.query.deep === '1') {
+        try {
+            const prisma = require('./config/database');
+
+            await Promise.race([
+                prisma.$queryRaw`SELECT 1`,
+                new Promise((resolve, reject) => setTimeout(() => reject(new Error('timeout')), 15000))
+            ]);
+            body.database = { reachable: true };
+        } catch (error) {
+            body.success = false;
+            body.database = { reachable: false, reason: error.message === 'timeout' ? 'timed out' : (error.code || error.name) };
+
+            return res.status(503).json(body);
+        }
+    }
+
+    res.status(200).json(body);
 });
 
 // Application routes
@@ -103,8 +157,26 @@ app.use('/api/documents', documentRoutes);
 app.use('/api/admissions', admissionRoutes);
 app.use('/api/insurance', insuranceRoutes);
 
-// Unknown API routes and errors
+// Unknown API routes
 app.use('/api', notFoundHandler);
+
+// Optional single-address deployment: with SERVE_FRONTEND=true the backend also
+// serves the built React app (npm run build), so the page, the API and the
+// refresh cookie share one address and no CORS or API URL setup is needed.
+if (frontendServed) {
+    app.use(express.static(frontendDist, {
+        index: false,
+        setHeaders: (res, file) => {
+            res.set('Cache-Control', /[\\/]assets[\\/]/.test(file) ? 'public, max-age=31536000, immutable' : 'no-cache');
+        }
+    }));
+
+    app.get(/^\/(?!api(\/|$)).*/, (req, res) => {
+        res.set('Cache-Control', 'no-cache');
+        res.sendFile(path.join(frontendDist, 'index.html'));
+    });
+}
+
 app.use(errorHandler);
 
 module.exports = app;

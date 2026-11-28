@@ -2,6 +2,7 @@ const express = require('express');
 const rateLimit = require('express-rate-limit');
 
 const authController = require('./auth.controller');
+const recoveryController = require('./auth.recovery.controller');
 
 const { authenticate } = require('../../middleware/auth.middleware');
 const { requireTrustedOrigin } = require('../../middleware/csrf.middleware');
@@ -49,7 +50,32 @@ const changePasswordLimiter = limiter({
     }
 });
 
+// Registration and recovery are public, so each is limited per IP address.
+// (A per-address limit on reset emails sits in the recovery service.)
+const registerLimiter = limiter({
+    windowMs: 60 * 60 * 1000,
+    limit: 10,
+    message: { success: false, message: 'Too many registration attempts. Please try again later.' }
+});
+
+const forgotLimiter = limiter({
+    windowMs: 60 * 60 * 1000,
+    limit: 10,
+    message: { success: false, message: 'Too many reset requests. Please try again later.' }
+});
+
+const resetLimiter = limiter({
+    windowMs: 60 * 60 * 1000,
+    limit: 30,
+    message: { success: false, message: 'Too many password reset attempts. Please try again later.' }
+});
+
 // Public authentication endpoints
+router.get('/options', recoveryController.options);
+router.post('/register', registerLimiter, recoveryController.register);
+router.post('/forgot-password', forgotLimiter, recoveryController.forgotPassword);
+router.post('/reset-password/verify', resetLimiter, recoveryController.verifyReset);
+router.post('/reset-password', resetLimiter, recoveryController.resetPassword);
 router.post('/login', loginLimiter, authController.login);
 router.post('/refresh', requireTrustedOrigin, refreshLimiter, authController.refresh);
 router.post('/logout', requireTrustedOrigin, authController.logout);

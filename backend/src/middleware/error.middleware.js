@@ -72,6 +72,17 @@ function mapError(err) {
 
     const status = Number(err && err.status);
 
+    // An HttpError is a deliberate answer with a message written to be shown, so a
+    // 503 ("this feature is not configured") is reported as such, not as a crash.
+    if (err && err.name === 'HttpError' && status >= 500 && status < 600) {
+        const mapped = { status, message: err.message, expected: true };
+
+        if (err.code && typeof err.code === 'string') mapped.code = err.code;
+        if (err.details) mapped.errors = err.details;
+
+        return mapped;
+    }
+
     if (status >= 400 && status < 500) {
         const mapped = { status, message: err.message };
 
@@ -103,7 +114,7 @@ function errorHandler(err, req, res, next) {
 
     const body = { success: false, message: mapped.message };
 
-    if (mapped.status >= 500) {
+    if (mapped.status >= 500 && !mapped.expected) {
         body.reference = crypto.randomBytes(4).toString('hex');
         console.error(
             `Server error [${body.reference}] on ${req.method} ${req.path}:`,

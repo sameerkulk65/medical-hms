@@ -6,26 +6,25 @@ const {
     changePasswordSchema
 } = require('../../validators/auth.validator');
 
+const { getCookieOptions } = require('../../config/env');
+
 const COOKIE_NAME = 'medicare_refresh_token';
 
-const cookieOptions = {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
-    path: '/api/auth'
-};
+// Attributes come from COOKIE_SAMESITE / COOKIE_SECURE (see config/env.js): the
+// defaults suit a page and API on one address; a separate frontend site needs
+// COOKIE_SAMESITE=none over HTTPS.
 
 // Set refresh token cookie
 function setRefreshCookie(res, token) {
     res.cookie(COOKIE_NAME, token, {
-        ...cookieOptions,
+        ...getCookieOptions(),
         maxAge: 7 * 24 * 60 * 60 * 1000
     });
 }
 
 // Remove refresh token from browser
 function clearRefreshCookie(res) {
-    res.clearCookie(COOKIE_NAME, cookieOptions);
+    res.clearCookie(COOKIE_NAME, getCookieOptions());
 }
 
 // LOGIN
