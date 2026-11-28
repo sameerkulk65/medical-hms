@@ -18,7 +18,7 @@ The earlier version of this file said the v2 application was "not built yet". Th
 
 ## Not implemented
 
-Appointments UI, admissions and beds, pharmacy, laboratory, billing, insurance, emergency and ambulance, HR attendance and leave, notifications, document upload and storage, staff login-account management, tests, CI.
+Appointments UI, admissions and beds, pharmacy, laboratory, billing, insurance, emergency and ambulance, HR attendance and leave, notifications, document upload and storage, staff login-account management, CI. (A backend unit/API test suite using a fake database now exists: `npm test`.)
 
 ## Database and migration findings (files only)
 
@@ -30,9 +30,53 @@ Appointments UI, admissions and beds, pharmacy, laboratory, billing, insurance, 
 - Whether either migration has been applied to Neon is **unknown**. `prisma migrate status` is the safe check and was not run.
 - Statements in older docs that the SQL was "tested on PGlite" are claims in the files and were not re-verified.
 
-## Security and correctness findings
+## Phase 2: security and correctness fixes (completed 2026-11-28)
 
-See the Phase 0 audit report. Highest priority: schema drift; staff cannot log in; `ASSIGNED`/`OWN` scopes enforced only on appointment read paths; double-booking window; hardcoded dev-tunnel API URL and CORS origins; no audit-log writes; no `trust proxy` setting (shared rate-limit bucket behind a proxy); sessions lost on page reload; no tests.
+Branch `chore/phase2-security-fixes`, five commits. No database command was run, no migration was created, no dependency was added or upgraded, and `.env` was not read or changed. Verified with `npm run check` (44 files, syntax OK) and `npm test` (35 tests, all passing; they use an in-memory fake database, so they do not exercise real PostgreSQL). The frontend still builds.
+
+**Application structure and configuration**
+- `app.js` (Express app, no `.env`) split from `server.js` (loads `.env`, validates required variables by name only, graceful shutdown).
+- CORS origins read from `CORS_ORIGINS` (comma separated); the previous list is still the fallback. `TRUST_PROXY` (hop count) is supported. `HOSPITAL_TIMEZONE` (default `Asia/Kolkata`) controls "today".
+- Global API rate limit; request logs no longer include query strings (they can hold patient search terms).
+- One error middleware: Zod, Prisma (duplicate, not found, related-record, write-conflict) and malformed-JSON errors map to proper 4xx responses; unknown errors return a generic 500.
+
+**Authentication**
+- Same failure response for unknown email, wrong password, inactive account and locked account (the lock is revealed only to someone who supplies the correct password); constant-time comparison for unknown emails.
+- Failed-attempt counter restarts after a lock expires (previously one wrong attempt re-locked immediately).
+- Refresh-token reuse detection ends all sessions of that user; Origin check on refresh and logout; HS256 pinned; per-user limit on change-password; 72-byte password limit; refresh response now includes permissions and `mustChangePassword`.
+
+**Authorization**
+- `ASSIGNED` scope enforced on patient list/view/update/archive and on every appointment route. Doctors are "assigned" per `docs/PERMISSIONS.md`. Other roles with `ASSIGNED` see no patients until their modules exist (fail closed). Out-of-scope records return 404 (patients) or 403 (appointments).
+- Dashboard no longer shows patient names to roles without `patients:read: ALL`.
+- Malformed ids return 400 before reaching the database; list queries and date filters are validated.
+
+**Appointments**
+- Bookings, edits and reschedules take a per-doctor row lock (`SELECT ... FOR UPDATE` on `doctor_profiles`), closing the race in the overlap check. No schema change.
+- The database's same-start-time rule now returns 409 instead of 500; reschedule frees the old slot before booking the new one; edit uses an explicit field list and validates the department; a future time is only required when the time changes; no-show cannot be set before the start; duration must be 5 minutes to 12 hours.
+
+**Audit logging**
+- Best-effort writes to `audit_logs` (never blocks a request, no patient data in the payload) for login, failed login, lockout, refresh reuse, password change, permission denial, patient create/view/list/update/archive, staff create/list and every appointment action.
+
+**Other**
+- Patient input: birth date must be real, not in the future, not before 1900; phone format; email lower-cased; UHID collisions retried on the unique index. Staff input: phone and date checks, duplicate registration-number checks, crypto-random employee codes.
+- Dashboard "today" uses the hospital time zone and excludes cancelled and rescheduled appointments.
+- `departments-seed.js` now exits non-zero on failure; `reset-admin-password.js` accepts an email argument (same default).
+- Frontend API URL read from `VITE_API_URL` (old tunnel URL is the fallback).
+
+### Document upload review
+There is no document upload, download or storage code in the backend (no routes, storage client or upload middleware), so there was nothing to fix. The schema and migration are ready (`documents`, `document_access_logs`, quarantine status). When this is built it needs: private bucket with short-lived signed URLs, server-side type/size/signature checks and malware scanning, permission plus scope checks per document category, and a `document_access_logs` row for every view, download and denial.
+
+### Unresolved after Phase 2
+1. **Database-level overlap protection needs a migration (not done, needs approval).** The row lock closes the race for requests through this API, but the database still only blocks identical start times. A PostgreSQL exclusion constraint on `(doctorId, tstzrange(scheduledStart, scheduledEnd))` would protect against any other writer. It requires the `btree_gist` extension and a new migration; risk: it fails if existing rows already overlap, so a read-only check of existing data is needed first.
+2. **Staff still cannot log in.** No account-creation endpoint (`staff:manage_account`); planned for Phase 3.
+3. **Nurse, pharmacist and lab-technician `ASSIGNED` access** to patients is denied until ward, prescription and lab modules exist. Nurses who could previously list all patients now see none.
+4. **No dashboard permission key** exists in the permission matrix; adding one means changing seed data (a database write), so the dashboard is still open to any signed-in user, with sensitive parts hidden as above.
+5. **Frontend** still loses the session on reload (does not call `/auth/refresh`), is one large file, and has no appointments screen. Cross-site cookies between the frontend origin and a different API host need review before deployment.
+6. Appointments cannot be booked in the past or "now", so walk-ins need a separate path. Archiving a patient with active appointments is still allowed.
+7. Audit entries for patient and appointment views are written on every access (volume will grow; add retention and an index review before production). Staff list, department list and doctor list responses are not field-minimised.
+8. Real-database behaviour is untested: the tests use a fake database, and whether either migration is applied to Neon is still unknown.
+9. Dependencies were not audited (`npm audit` was not run).
+10. `README-FINAL-DELIVERY.txt` and `docs/FOLDER_STRUCTURE.md` are still out of date.
 
 ## Documentation inconsistencies to fix later
 

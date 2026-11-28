@@ -23,16 +23,22 @@ Database: 72-table PostgreSQL schema (`backend/prisma/schema.prisma`), 9 roles /
 
 ## Not built yet
 
-Admissions and beds, pharmacy, laboratory, billing and insurance, emergency and ambulance, HR (attendance, leave), notifications, document upload, automated tests, CI.
+Admissions and beds, pharmacy, laboratory, billing and insurance, emergency and ambulance, HR (attendance, leave), notifications, document upload, CI.
 
 ## Known issues (headline items)
 
 1. (Resolved in Phase 1) `schema.prisma` now includes the document-storage changes from migration `20261125090000_document_storage_security`. `schema-backup.prisma` is a stale design copy and should not be used. Whether the migrations are applied to Neon is still unverified.
 2. New staff cannot log in (no account-creation endpoint).
-3. `ASSIGNED`/`OWN` permission scopes are only partly enforced.
-4. Appointment double-booking protection is incomplete.
-5. The frontend API URL and CORS origins are hardcoded to a dev tunnel.
-6. Audit logging is defined in the schema but not written by any code.
+3. (Mostly resolved in Phase 2) Permission scopes, appointment race conditions, audit logging and the hardcoded URLs. Remaining items, including the database-level overlap rule that needs a migration, are listed in `docs/REVIEW_AND_STATUS.md`.
+4. Sessions are lost on page reload; there is no appointments screen.
+
+## Configuration (backend/.env, never committed)
+
+Required: `DATABASE_URL`, `JWT_ACCESS_SECRET` (long random value). Also used: `DIRECT_URL` (migrations), `PORT`. Optional: `CORS_ORIGINS` (comma-separated origins; a built-in development list is used if unset), `TRUST_PROXY` (number of reverse-proxy hops), `HOSPITAL_TIMEZONE` (default `Asia/Kolkata`). Frontend: `VITE_API_URL`.
+
+## Checks
+
+From `backend/`: `npm run check` (syntax) and `npm test` (uses a fake database; never touches `.env` or Neon).
 
 ## Folder guide
 
