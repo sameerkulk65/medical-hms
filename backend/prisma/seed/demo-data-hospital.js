@@ -101,7 +101,7 @@ async function seedHospitalData(ctx) {
     const DAY = 86400000;
 
     // Skip cleanly if the new migrations have not been applied yet.
-    const ready = await prisma.$queryRaw`SELECT to_regclass('public.patient_documents') AS t`;
+    const ready = await prisma.$queryRaw`SELECT to_regclass('public.patient_documents')::text AS t`;
 
     if (!ready[0] || !ready[0].t) {
         console.log('\nSkipped wards, admissions, insurance and documents: the database does not have the new tables yet.');

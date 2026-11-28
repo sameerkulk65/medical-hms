@@ -1,6 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useAuth } from '../auth/AuthContext';
-import { describeError } from '../api/client';
+import { api, describeError, API_BASE } from '../api/client';
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const passwordBytes = value => new TextEncoder().encode(value).length;
 
 function BrandPanel({ heading, text }) {
   return (
@@ -31,22 +34,113 @@ function BrandPanel({ heading, text }) {
   );
 }
 
-export function LoginPage({ notice }) {
+// Password box with a Show / Hide control, so a mistyped password (easy on a phone)
+// can be checked. The value is never trimmed or changed.
+function PasswordField({ label, value, onChange, autoComplete, error, hint, required = true, minLength }) {
+  const id = useId();
+  const [visible, setVisible] = useState(false);
+
+  return (
+    <>
+      <label htmlFor={id}>{label}</label>
+      <div className="pw-field">
+        <input
+          id={id}
+          type={visible ? 'text' : 'password'}
+          value={value}
+          onChange={event => onChange(event.target.value)}
+          autoComplete={autoComplete}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          required={required}
+          minLength={minLength}
+          aria-invalid={error ? 'true' : undefined}
+          aria-describedby={error ? `${id}-error` : hint ? `${id}-hint` : undefined}
+        />
+        <button type="button" className="pw-toggle" onClick={() => setVisible(current => !current)} aria-pressed={visible} aria-label={visible ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}>
+          {visible ? 'Hide' : 'Show'}
+        </button>
+      </div>
+      {error ? <p className="field-error" id={`${id}-error`} role="alert">{error}</p> : hint ? <p className="auth-hint" id={`${id}-hint`}>{hint}</p> : null}
+    </>
+  );
+}
+
+function TextField({ label, error, ...props }) {
+  const id = useId();
+
+  return (
+    <>
+      <label htmlFor={id}>{label}</label>
+      <input id={id} aria-invalid={error ? 'true' : undefined} aria-describedby={error ? `${id}-error` : undefined} {...props} />
+      {error && <p className="field-error" id={`${id}-error`} role="alert">{error}</p>}
+    </>
+  );
+}
+
+function SubmitButton({ busy, busyText, children }) {
+  return (
+    <button type="submit" disabled={busy}>
+      {busy && <span className="button-spinner" aria-hidden="true" />}
+      {busy ? busyText : children}
+    </button>
+  );
+}
+
+// What this server offers (self-registration on or off, reset email configured or not).
+function useAuthOptions() {
+  const [options, setOptions] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    api('/auth/options', { skipRefresh: true })
+      .then(data => { if (!cancelled) setOptions(data); })
+      .catch(error => { if (!cancelled) setOptions({ unreachable: true, message: describeError(error) }); });
+
+    return () => { cancelled = true; };
+  }, []);
+
+  return options;
+}
+
+function ServerNotice({ options }) {
+  if (!options || !options.unreachable) return null;
+
+  return (
+    <div className="error" role="alert">
+      Cannot reach the Medicare server ({API_BASE}). {options.message}
+    </div>
+  );
+}
+
+// ---- Sign in -------------------------------------------------------------------------------------------
+
+export function LoginPage({ notice, navigate }) {
   const { login } = useAuth();
+  const options = useAuthOptions();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [rejected, setRejected] = useState(false);
 
   async function submit(event) {
     event.preventDefault();
-    setBusy(true);
     setError('');
+    setRejected(false);
+
+    if (!EMAIL_PATTERN.test(email.trim())) return setError('Enter a valid email address.');
+    if (!password) return setError('Enter your password.');
+
+    setBusy(true);
 
     try {
       await login(email.trim(), password);
     } catch (err) {
       setError(describeError(err));
+      setRejected(err.status === 401);
       setPassword('');
     } finally {
       setBusy(false);
@@ -55,29 +149,44 @@ export function LoginPage({ notice }) {
 
   return (
     <div className="login-page">
-      <BrandPanel
-        heading="Healthcare management, simplified."
-        text="A smarter way to manage hospital operations, patient care and healthcare services."
-      />
+      <BrandPanel heading="Healthcare management, simplified." text="A smarter way to manage hospital operations, patient care and healthcare services." />
 
       <div className="login-section">
-        <form className="login-form" onSubmit={submit}>
+        <form className="login-form" onSubmit={submit} noValidate>
           <div className="form-heading">
             <span>WELCOME BACK</span>
             <h2>Sign in to your account</h2>
             <p>Enter your credentials to continue.</p>
           </div>
 
+          <ServerNotice options={options} />
           {error && <div className="error" role="alert">{error}</div>}
-          {notice && !error && <div className="notice">{notice}</div>}
+          {rejected && <p className="auth-hint" style={{ marginTop: -6, marginBottom: 6 }}>Tip: use Show next to the password to check what you typed. Five wrong attempts lock the account for 15 minutes.</p>}
+          {notice && !error && <div className="auth-success" role="status">{notice}</div>}
 
-          <label htmlFor="login-email">Email Address</label>
-          <input id="login-email" type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} required />
+          <TextField
+            label="Email Address"
+            type="email"
+            value={email}
+            onChange={event => setEmail(event.target.value)}
+            autoComplete="username"
+            inputMode="email"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            required
+          />
 
-          <label htmlFor="login-password">Password</label>
-          <input id="login-password" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required />
+          <PasswordField label="Password" value={password} onChange={setPassword} autoComplete="current-password" />
 
-          <button type="submit" disabled={busy}>{busy ? 'Signing in...' : 'Sign In'}</button>
+          <SubmitButton busy={busy} busyText="Signing in...">Sign In</SubmitButton>
+
+          <div className="auth-links">
+            <button type="button" className="auth-link" onClick={() => navigate('forgot-password')}>Forgot password?</button>
+            {(!options || options.registrationEnabled !== false) && (
+              <button type="button" className="auth-link" onClick={() => navigate('register')}>Register new user</button>
+            )}
+          </div>
 
           <p className="security-note">Your account is protected by secure authentication.</p>
         </form>
@@ -85,6 +194,284 @@ export function LoginPage({ notice }) {
     </div>
   );
 }
+
+// ---- Register ----------------------------------------------------------------------------------------------
+
+export function RegisterPage({ navigate, onRegistered }) {
+  const options = useAuthOptions();
+  const [form, setForm] = useState({ fullName: '', email: '', password: '', confirmPassword: '' });
+  const [errors, setErrors] = useState({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const set = key => value => setForm(previous => ({ ...previous, [key]: value }));
+
+  function validate() {
+    const found = {};
+    const name = form.fullName.trim();
+
+    if (name.length < 2) found.fullName = 'Enter your full name.';
+    else if (!/^\p{L}[\p{L}\p{M} .'-]*$/u.test(name)) found.fullName = 'Use letters, spaces, dots, hyphens and apostrophes only.';
+
+    if (!EMAIL_PATTERN.test(form.email.trim())) found.email = 'Enter a valid email address.';
+    if (form.password.length < 12) found.password = 'Use at least 12 characters.';
+    else if (passwordBytes(form.password) > 72) found.password = 'That password is too long (72 bytes at most).';
+    if (form.confirmPassword !== form.password) found.confirmPassword = 'The passwords do not match.';
+
+    return found;
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    setError('');
+
+    const found = validate();
+
+    setErrors(found);
+
+    if (Object.keys(found).length) return;
+
+    setBusy(true);
+
+    try {
+      const res = await api('/auth/register', {
+        method: 'POST',
+        skipRefresh: true,
+        body: { fullName: form.fullName.trim(), email: form.email.trim(), password: form.password, confirmPassword: form.confirmPassword }
+      });
+
+      onRegistered(res.message);
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (options && options.registrationEnabled === false) {
+    return (
+      <div className="login-page">
+        <BrandPanel heading="Join Medicare." text="Create an account to get started." />
+        <div className="login-section">
+          <div className="login-form">
+            <div className="form-heading"><span>REGISTRATION</span><h2>Registration is closed</h2><p>Self-registration is switched off on this server. Please ask a hospital administrator to create your account.</p></div>
+            <button type="button" onClick={() => navigate('login')}>Back to sign in</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="login-page">
+      <BrandPanel heading="Join Medicare." text="Create your account. Hospital staff access is granted separately by an administrator." />
+
+      <div className="login-section">
+        <form className="login-form" onSubmit={submit} noValidate>
+          <div className="form-heading">
+            <span>NEW USER</span>
+            <h2>Create your account</h2>
+            <p>New accounts have no hospital access until an administrator assigns it.</p>
+          </div>
+
+          <ServerNotice options={options} />
+          {error && <div className="error" role="alert">{error}</div>}
+
+          <TextField label="Full Name" value={form.fullName} onChange={event => set('fullName')(event.target.value)} autoComplete="name" maxLength={100} error={errors.fullName} required />
+          <TextField
+            label="Email Address" type="email" value={form.email} onChange={event => set('email')(event.target.value)}
+            autoComplete="email" inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} error={errors.email} required
+          />
+          <PasswordField label="Password" value={form.password} onChange={set('password')} autoComplete="new-password" error={errors.password} hint="At least 12 characters. A phrase of several words works well." />
+          <PasswordField label="Confirm Password" value={form.confirmPassword} onChange={set('confirmPassword')} autoComplete="new-password" error={errors.confirmPassword} />
+
+          <SubmitButton busy={busy} busyText="Creating account...">Create Account</SubmitButton>
+
+          <div className="auth-links">
+            <span>Already registered?</span>
+            <button type="button" className="auth-link" onClick={() => navigate('login')}>Back to sign in</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+// ---- Forgot password ---------------------------------------------------------------------------------------
+
+export function ForgotPasswordPage({ navigate }) {
+  const options = useAuthOptions();
+  const [email, setEmail] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [done, setDone] = useState('');
+
+  async function submit(event) {
+    event.preventDefault();
+    setError('');
+
+    if (!EMAIL_PATTERN.test(email.trim())) return setError('Enter a valid email address.');
+
+    setBusy(true);
+
+    try {
+      const res = await api('/auth/forgot-password', { method: 'POST', skipRefresh: true, body: { email: email.trim() } });
+
+      setDone(res.message);
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const notConfigured = options && options.passwordResetEnabled === false;
+
+  return (
+    <div className="login-page">
+      <BrandPanel heading="Locked out? We'll help." text="We email a one-time link to choose a new password. We never email passwords." />
+
+      <div className="login-section">
+        <form className="login-form" onSubmit={submit} noValidate>
+          <div className="form-heading">
+            <span>ACCOUNT RECOVERY</span>
+            <h2>Forgot your password?</h2>
+            <p>Enter the email address of your account and we will send you a reset link.</p>
+          </div>
+
+          <ServerNotice options={options} />
+
+          {notConfigured && (
+            <div className="auth-info" role="status">
+              Password reset by email is not set up on this server yet. Please ask a hospital administrator to reset your password.
+            </div>
+          )}
+
+          {done ? (
+            <>
+              <div className="auth-success" role="status">{done}</div>
+              <button type="button" onClick={() => navigate('login')}>Back to sign in</button>
+            </>
+          ) : (
+            <>
+              {error && <div className="error" role="alert">{error}</div>}
+
+              <TextField
+                label="Email Address" type="email" value={email} onChange={event => setEmail(event.target.value)}
+                autoComplete="email" inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} required disabled={notConfigured}
+              />
+
+              <button type="submit" disabled={busy || notConfigured}>
+                {busy && <span className="button-spinner" aria-hidden="true" />}
+                {busy ? 'Sending...' : 'Send Reset Link'}
+              </button>
+
+              <div className="auth-links">
+                <button type="button" className="auth-link" onClick={() => navigate('login')}>Back to sign in</button>
+              </div>
+            </>
+          )}
+        </form>
+      </div>
+    </div>
+  );
+}
+
+// ---- Reset password (opened from the emailed link) ------------------------------------------------------------
+
+export function ResetPasswordPage({ token, navigate, onReset }) {
+  const [state, setState] = useState(token ? 'checking' : 'invalid'); // checking | ready | invalid
+  const [message, setMessage] = useState(token ? '' : 'This reset link is incomplete. Open the link from your email again, or request a new one.');
+  const [form, setForm] = useState({ newPassword: '', confirmPassword: '' });
+  const [errors, setErrors] = useState({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!token) return undefined;
+
+    let cancelled = false;
+
+    api('/auth/reset-password/verify', { method: 'POST', skipRefresh: true, body: { token } })
+      .then(() => { if (!cancelled) setState('ready'); })
+      .catch(err => {
+        if (cancelled) return;
+
+        setState('invalid');
+        setMessage(err.status === 400 ? 'This reset link is invalid, has expired or was already used. Request a new one.' : describeError(err));
+      });
+
+    return () => { cancelled = true; };
+  }, [token]);
+
+  async function submit(event) {
+    event.preventDefault();
+    setError('');
+
+    const found = {};
+
+    if (form.newPassword.length < 12) found.newPassword = 'Use at least 12 characters.';
+    else if (passwordBytes(form.newPassword) > 72) found.newPassword = 'That password is too long (72 bytes at most).';
+    if (form.confirmPassword !== form.newPassword) found.confirmPassword = 'The passwords do not match.';
+
+    setErrors(found);
+
+    if (Object.keys(found).length) return;
+
+    setBusy(true);
+
+    try {
+      const res = await api('/auth/reset-password', { method: 'POST', skipRefresh: true, body: { token, newPassword: form.newPassword, confirmPassword: form.confirmPassword } });
+
+      onReset(res.message);
+    } catch (err) {
+      if (err.status === 400 && err.errors === undefined) setState('invalid');
+
+      setMessage(describeError(err));
+      setError(describeError(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="login-page">
+      <BrandPanel heading="Choose a new password." text="Pick something only you know. You will be signed out of all other devices." />
+
+      <div className="login-section">
+        <form className="login-form" onSubmit={submit} noValidate>
+          <div className="form-heading">
+            <span>ACCOUNT RECOVERY</span>
+            <h2>Set a new password</h2>
+            <p>{state === 'ready' ? 'Choose a new password for your account.' : 'We are checking your reset link.'}</p>
+          </div>
+
+          {state === 'checking' && <div className="auth-info" role="status"><span className="button-spinner" style={{ borderColor: 'rgba(29,79,133,0.3)', borderTopColor: '#1d4f85' }} aria-hidden="true" />Checking your link...</div>}
+
+          {state === 'invalid' && (
+            <>
+              <div className="error" role="alert">{message}</div>
+              <button type="button" onClick={() => navigate('forgot-password')}>Request a new link</button>
+              <div className="auth-links"><button type="button" className="auth-link" onClick={() => navigate('login')}>Back to sign in</button></div>
+            </>
+          )}
+
+          {state === 'ready' && (
+            <>
+              {error && <div className="error" role="alert">{error}</div>}
+              <PasswordField label="New Password" value={form.newPassword} onChange={value => setForm(previous => ({ ...previous, newPassword: value }))} autoComplete="new-password" error={errors.newPassword} hint="At least 12 characters." />
+              <PasswordField label="Confirm New Password" value={form.confirmPassword} onChange={value => setForm(previous => ({ ...previous, confirmPassword: value }))} autoComplete="new-password" error={errors.confirmPassword} />
+              <SubmitButton busy={busy} busyText="Saving...">Reset Password</SubmitButton>
+              <div className="auth-links"><button type="button" className="auth-link" onClick={() => navigate('login')}>Back to sign in</button></div>
+            </>
+          )}
+        </form>
+      </div>
+    </div>
+  );
+}
+
+// ---- Forced password change after the first sign-in ------------------------------------------------------------------
 
 export function ChangePasswordPage({ onDone }) {
   const { changePassword, logout } = useAuth();
@@ -99,7 +486,7 @@ export function ChangePasswordPage({ onDone }) {
     setError('');
 
     if (next.length < 12) return setError('New password must contain at least 12 characters.');
-    if (new TextEncoder().encode(next).length > 72) return setError('New password is too long (maximum 72 bytes).');
+    if (passwordBytes(next) > 72) return setError('New password is too long (maximum 72 bytes).');
     if (next !== confirm) return setError('New passwords do not match.');
     if (next === current) return setError('New password must differ from the current password.');
 
@@ -120,7 +507,7 @@ export function ChangePasswordPage({ onDone }) {
       <BrandPanel heading="Secure your account." text="Protecting hospital information starts with a secure password." />
 
       <div className="login-section">
-        <form className="login-form" onSubmit={submit}>
+        <form className="login-form" onSubmit={submit} noValidate>
           <div className="form-heading">
             <span>ACCOUNT SECURITY</span>
             <h2>Change Your Password</h2>
@@ -129,19 +516,12 @@ export function ChangePasswordPage({ onDone }) {
 
           {error && <div className="error" role="alert">{error}</div>}
 
-          <label htmlFor="pw-current">Current Password</label>
-          <input id="pw-current" type="password" autoComplete="current-password" value={current} onChange={e => setCurrent(e.target.value)} required />
+          <PasswordField label="Current Password" value={current} onChange={setCurrent} autoComplete="current-password" />
+          <PasswordField label="New Password" value={next} onChange={setNext} autoComplete="new-password" minLength={12} hint="At least 12 characters." />
+          <PasswordField label="Confirm New Password" value={confirm} onChange={setConfirm} autoComplete="new-password" minLength={12} />
 
-          <label htmlFor="pw-new">New Password</label>
-          <input id="pw-new" type="password" autoComplete="new-password" value={next} onChange={e => setNext(e.target.value)} minLength={12} required />
-
-          <label htmlFor="pw-confirm">Confirm New Password</label>
-          <input id="pw-confirm" type="password" autoComplete="new-password" value={confirm} onChange={e => setConfirm(e.target.value)} minLength={12} required />
-
-          <p className="security-note">Your new password must contain at least 12 characters.</p>
-
-          <button type="submit" disabled={busy}>{busy ? 'Updating Password...' : 'Update Password'}</button>
-          <button type="button" className="link-button" onClick={logout}>Sign out</button>
+          <SubmitButton busy={busy} busyText="Updating Password...">Update Password</SubmitButton>
+          <button type="button" className="auth-link" style={{ marginTop: 14 }} onClick={logout}>Sign out</button>
         </form>
       </div>
     </div>

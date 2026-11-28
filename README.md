@@ -49,6 +49,13 @@ npm run stop
 | `TRUST_PROXY` | Optional, number of reverse-proxy hops |
 | `HOSPITAL_TIMEZONE` | Optional, default `Asia/Kolkata` |
 | `DOCUMENT_STORAGE_DIR` | Optional, where uploaded patient files are kept (default `backend/storage/patient-documents`) |
+| `NODE_ENV` | Set to `production` on a deployed server |
+| `COOKIE_SAMESITE` / `COOKIE_SECURE` | Refresh-token cookie. Default `lax`, secure in production. Use `none` + HTTPS only if the frontend is on a different site from the API |
+| `SERVE_FRONTEND` | `true` makes the backend also serve the built frontend (one address for page and API) |
+| `PUBLIC_REGISTRATION` | `off` switches self-registration off (default on) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`, `APP_PUBLIC_URL` | Password reset email. `SMTP_HOST`, `MAIL_FROM` and `APP_PUBLIC_URL` are required to enable it |
+
+See `backend/.env.example` for a commented template. Secrets are never printed by the application.
 
 The frontend calls the same-origin `/api`, which Vite forwards to the backend in development. Set `VITE_API_URL` (a full URL ending in `/api`) only if the API is hosted elsewhere.
 
@@ -89,6 +96,16 @@ node prisma/seed/bootstrap-admin.js
 ```
 
 The first sign-in requires a password change. To reset an administrator password later: `node prisma/seed/reset-admin-password.js admin@hospital.me`.
+
+## Sign-in, registration and password recovery
+
+The login page has **Register new user** and **Forgot password**, a Show/Hide control on every password box, and works on phones.
+
+- **Registration** creates an account with the restricted `PATIENT` role, which holds **no permissions**. The account can sign in but sees only a "waiting for access" page. Staff accounts (doctors, nurses, administrators...) are never created by public registration. Registration refuses to run if someone has granted that role permissions. Switch it off with `PUBLIC_REGISTRATION=off`.
+- **Forgot password** emails a single-use link that expires in 30 minutes. Only a hash of the link's token is stored, the answer is identical for every address (it never reveals whether an account exists), requests are rate limited, and no password is ever emailed. Using the link ends every signed-in session.
+- **Email is not faked.** Until `SMTP_HOST`, `MAIL_FROM` and `APP_PUBLIC_URL` are set, "Forgot password" says plainly that email is not set up and asks the user to contact an administrator.
+- Sign-in failures are recorded for diagnosis (the device type, and a short tag of the address instead of the address itself).
+- These features need migrations 5 and 6 (`PATIENT` role value, `password_reset_tokens` table). Apply them with `npm run prisma:deploy` from `backend/`.
 
 ## Demonstration data
 
@@ -142,7 +159,35 @@ npm test
 
 The tests use an in-memory fake database, so they cover routes, permissions and business rules, **not** real PostgreSQL behaviour. They never read `.env` or contact Neon. The frontend build check is `npm run build` from the project root.
 
+## Deploying to a public address
+
+Two layouts work. The first is simplest.
+
+**A. One address for page and API (recommended).** Build the frontend, then let the backend serve it:
+
+```powershell
+npm run build
+```
+
+On the server set `NODE_ENV=production`, `SERVE_FRONTEND=true`, `DATABASE_URL`, `DIRECT_URL`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `TRUST_PROXY=1` (one hosting proxy in front), and start with `npm run start` from `backend/`. No `VITE_API_URL`, `CORS_ORIGINS` or cookie settings are needed.
+
+**B. Frontend and API on different addresses.** Build the frontend with `VITE_API_URL=https://api.example.com/api` (see `frontend/frontend/.env.production.example`; it is baked in at build time). On the API server also set `CORS_ORIGINS=https://app.example.com`, `COOKIE_SAMESITE=none` and `COOKIE_SECURE=true` (HTTPS is required), and `TRUST_PROXY=1`.
+
+Either way, the production build contains no `localhost` address.
+
+**Check a deployment** from any computer with the project. This never signs in and never sends a password:
+
+```powershell
+npm run check:deploy -- https://your-public-address
+```
+
+It reports whether the API is reachable at that address, whether the server uses the same database as `backend/.env`, whether it can reach it, whether CORS and the session cookie suit the page address, and whether email is configured. A server pointing at a different (for example empty) database is the classic reason every sign-in says "Invalid login credentials or account access is unavailable": the account simply does not exist there.
+
+Run the database migrations against the production database with `npm run prisma:deploy` before first use, and create the administrator there (see "Administrator login").
+
 ## Troubleshooting
+
+- **"Invalid login credentials or account access is unavailable"** is the same message for a wrong password, an unknown address, an inactive account and (until the password is also correct) a locked one, by design. Check in order: the address and password (use Show), whether five wrong attempts locked it (15 minutes), and whether the server uses the right database (`npm run check:deploy`). The sign-in events (`LOGIN_FAILED`, `LOGIN_FAILED_UNKNOWN`) are in the audit log with the device type, which shows whether attempts from a phone reached the server at all.
 
 - **"API endpoint not found" on Pharmacy, Laboratory, Billing, Admissions, Insurance**: an old backend process is still on port 5000. Run `npm run stop`, then `npm start`. `http://localhost:5000/api/health` lists the modules the running backend has.
 - **Slow first screens**: a remote database costs about 300 ms per query and several seconds per new connection. The backend opens a few connections at startup (`DB_WARM_CONNECTIONS`, default 4).

@@ -28,6 +28,22 @@ export default function Dashboard({ navigate }) {
   const billing = useAsync(() => (can('billing:read') ? api('/billing/summary').then(res => res.data) : Promise.resolve(null)), []);
 
   const stats = overview.data || {};
+
+  // An account without any hospital permissions (for example one created through
+  // self-registration) sees no statistics, only this explanation.
+  if (stats.restricted) {
+    return (
+      <>
+        <section className="welcome">
+          <h1>Welcome, {user.displayName}!</h1>
+          <p>Your account has been created.</p>
+        </section>
+        <Panel title="Waiting for access">
+          <p>Your account does not have access to any hospital modules yet. A hospital administrator assigns access once your identity has been confirmed. Please contact the hospital if you need it sooner.</p>
+        </Panel>
+      </>
+    );
+  }
   const recent = stats.recentPatients || [];
   const appointments = today.data?.data || [];
 

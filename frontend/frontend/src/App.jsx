@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import './App.css';
 import './styles/app.css';
 import { AuthProvider, useAuth } from './auth/AuthContext';
-import { useHashRoute } from './hooks';
+import { getHashParams, useHashRoute } from './hooks';
 import { FeedbackProvider, EmptyState, PageHeader, Spinner } from './components/ui';
 import Layout, { NAV_ITEMS } from './components/Layout';
-import { ChangePasswordPage, LoginPage } from './pages/AuthPages';
+import { ChangePasswordPage, ForgotPasswordPage, LoginPage, RegisterPage, ResetPasswordPage } from './pages/AuthPages';
 import Dashboard from './pages/Dashboard';
 import Patients from './pages/Patients';
 import PatientProfile from './pages/PatientProfile';
@@ -17,6 +17,8 @@ import Billing from './pages/Billing';
 import Admissions from './pages/Admissions';
 import Discharges from './pages/Discharges';
 import Insurance from './pages/Insurance';
+
+const AUTH_ROUTES = ['login', 'register', 'forgot-password', 'reset-password'];
 
 function Forbidden({ navigate }) {
   return (
@@ -38,16 +40,24 @@ function Shell() {
 
   const route = segments[0] || 'dashboard';
 
-  // A signed-in user landing on the bare URL goes to the dashboard.
+  // A signed-in user landing on the bare URL, or on a sign-in page, goes to the dashboard.
   useEffect(() => {
-    if (user && !segments[0]) navigate('dashboard');
+    if (user && (!segments[0] || AUTH_ROUTES.includes(segments[0]))) navigate('dashboard');
   }, [user, segments, navigate]);
 
   if (restoring) {
     return <div className="hms-loading" style={{ justifyContent: 'center', minHeight: '100vh' }}><span className="hms-spinner" aria-hidden="true" />Loading Medicare HMS…</div>;
   }
 
-  if (!user) return <LoginPage notice={notice} />;
+  if (!user) {
+    const backToLogin = message => { setNotice(message); navigate('login'); };
+
+    if (route === 'register') return <RegisterPage navigate={navigate} onRegistered={backToLogin} />;
+    if (route === 'forgot-password') return <ForgotPasswordPage navigate={navigate} />;
+    if (route === 'reset-password') return <ResetPasswordPage token={getHashParams().get('token') || ''} navigate={navigate} onReset={backToLogin} />;
+
+    return <LoginPage notice={notice} navigate={navigate} />;
+  }
 
   if (user.mustChangePassword) {
     return <ChangePasswordPage onDone={message => { setNotice(message); navigate('dashboard'); }} />;

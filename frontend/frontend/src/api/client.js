@@ -33,9 +33,18 @@ async function parseBody(response) {
   try {
     return JSON.parse(text);
   } catch {
-    return { message: response.ok ? '' : 'The server returned an unexpected response.' };
+    // Not JSON: usually a web page (a static host answering for /api) or a proxy error page.
+    return { notJson: true, message: 'The server returned an unexpected response.' };
   }
 }
+
+// Where the page sends API requests, for diagnostics ('/api' means the same address as the page).
+export const API_BASE = API_URL;
+
+export const notApiMessage =
+  `This address did not answer like the Medicare server (it returned a web page or an error page instead of data). ` +
+  `If the app was just deployed: the frontend must be built with VITE_API_URL pointing at the backend (currently "${API_URL}"), ` +
+  `or the host must forward /api to the backend.`;
 
 function buildUrl(path, params) {
   const query = new URLSearchParams();
@@ -102,6 +111,9 @@ export async function api(path, options = {}) {
       throw new ApiError('Your session has expired. Please sign in again.', 401);
     }
   }
+
+  // A 200 that is really the frontend's index.html means /api is not routed to the backend.
+  if (data.notJson) throw new ApiError(notApiMessage, response.status);
 
   if (!response.ok) {
     // The backend answers unknown routes with 404 'API endpoint not found'. For a route

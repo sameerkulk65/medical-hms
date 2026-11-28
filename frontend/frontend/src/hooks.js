@@ -7,6 +7,14 @@ function readHash() {
   return raw.split('?')[0].split('/').filter(Boolean);
 }
 
+// Query part of the hash: #/reset-password?token=abc gives { token: 'abc' }.
+// It lives after the # so browsers never send it to any server.
+export function getHashParams() {
+  const query = window.location.hash.split('?')[1] || '';
+
+  return new URLSearchParams(query);
+}
+
 export function useHashRoute() {
   const [segments, setSegments] = useState(readHash);
 
