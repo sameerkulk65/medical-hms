@@ -1,0 +1,291 @@
+const prisma = require('../../config/database');
+const { HttpError } = require('../../utils/http-error');
+const { newNumber } = require('../../utils/numbers');
+const { toCents, fromCents } = require('../../utils/parse');
+
+const TX_OPTIONS = { timeout: 20000, maxWait: 10000 };
+
+const invoiceInclude = {
+    patient: { select: { id: true, uhid: true, firstName: true, lastName: true } },
+    lines: { orderBy: { id: 'asc' } },
+    payments: { orderBy: { paidAt: 'asc' } }
+};
+
+function presentInvoice(invoice) {
+    const total = toCents(invoice.total);
+    const paid = toCents(invoice.amountPaid);
+
+    return { ...invoice, balance: fromCents(total - paid) };
+}
+
+// ---- Invoices ------------------------------------------------------------
+
+async function listInvoices({ status, patientId, search, page, limit }) {
+    const where = {};
+
+    if (status) where.status = status;
+    if (patientId) where.patientId = patientId;
+    if (search) {
+        where.OR = [
+            { invoiceNumber: { contains: search, mode: 'insensitive' } },
+            { patient: { uhid: { contains: search, mode: 'insensitive' } } },
+            { patient: { firstName: { contains: search, mode: 'insensitive' } } },
+            { patient: { lastName: { contains: search, mode: 'insensitive' } } }
+        ];
+    }
+
+    const [total, rows] = await Promise.all([
+        prisma.invoice.count({ where }),
+        prisma.invoice.findMany({
+            where,
+            include: { patient: invoiceInclude.patient },
+            orderBy: { createdAt: 'desc' },
+            skip: (page - 1) * limit,
+            take: limit
+        })
+    ]);
+
+    return { data: rows.map(presentInvoice), total };
+}
+
+async function getInvoice(id) {
+    const invoice = await prisma.invoice.findUnique({ where: { id }, include: invoiceInclude });
+
+    if (!invoice) throw new HttpError(404, 'Invoice not found.');
+
+    return presentInvoice(invoice);
+}
+
+// Charges that have not been invoiced yet for a patient, so an invoice can be
+// built from real consultations, lab tests and pharmacy sales.
+async function billableItems(patientId) {
+    const notInvoiced = { none: { invoice: { status: { not: 'CANCELLED' } } } };
+
+    const [appointments, labItems, sales] = await Promise.all([
+        prisma.appointment.findMany({
+            where: { patientId, status: { in: ['COMPLETED', 'IN_CONSULTATION', 'CHECKED_IN'] }, invoiceLines: notInvoiced },
+            include: {
+                doctor: { select: { consultationFee: true, employee: { select: { firstName: true, lastName: true } } } }
+            },
+            orderBy: { scheduledStart: 'desc' },
+            take: 50
+        }),
+        prisma.labOrderItem.findMany({
+            where: { order: { patientId }, status: { not: 'CANCELLED' }, invoiceLines: notInvoiced },
+            include: { test: { select: { name: true } }, order: { select: { orderNumber: true } } },
+            take: 100
+        }),
+        prisma.pharmacySale.findMany({
+            where: { patientId, invoiceLines: notInvoiced },
+            orderBy: { createdAt: 'desc' },
+            take: 50
+        })
+    ]);
+
+    return {
+        appointments: appointments.map(item => ({
+            appointmentId: item.id,
+            category: 'CONSULTATION',
+            description: `Consultation with Dr. ${item.doctor.employee.firstName} ${item.doctor.employee.lastName} (${item.appointmentNumber})`,
+            quantity: 1,
+            unitPrice: item.doctor.consultationFee
+        })),
+        labTests: labItems.map(item => ({
+            labOrderItemId: item.id,
+            category: 'LABORATORY',
+            description: `${item.test.name} (${item.order.orderNumber})`,
+            quantity: 1,
+            unitPrice: item.price
+        })),
+        pharmacySales: sales.map(item => ({
+            pharmacySaleId: item.id,
+            category: 'MEDICINE',
+            description: `Pharmacy sale ${item.saleNumber}`,
+            quantity: 1,
+            unitPrice: item.total
+        }))
+    };
+}
+
+async function createInvoice(user, { patientId, appointmentId, dueDate, discount, tax, lines }) {
+    const patient = await prisma.patient.findUnique({ where: { id: patientId }, select: { id: true } });
+
+    if (!patient) throw new HttpError(404, 'Patient not found.');
+
+    // Every linked charge must belong to this patient and not be billed already.
+    for (const line of lines) {
+        const sources = [line.appointmentId, line.labOrderItemId, line.pharmacySaleId].filter(Boolean);
+
+        if (sources.length > 1) {
+            throw new HttpError(400, 'A line can be linked to only one source.');
+        }
+
+        const checks = [
+            [line.appointmentId, () => prisma.appointment.findFirst({ where: { id: line.appointmentId, patientId }, select: { id: true } }), { appointmentId: line.appointmentId }],
+            [line.labOrderItemId, () => prisma.labOrderItem.findFirst({ where: { id: line.labOrderItemId, order: { patientId } }, select: { id: true } }), { labOrderItemId: line.labOrderItemId }],
+            [line.pharmacySaleId, () => prisma.pharmacySale.findFirst({ where: { id: line.pharmacySaleId, patientId }, select: { id: true } }), { pharmacySaleId: line.pharmacySaleId }]
+        ];
+
+        for (const [sourceId, find, key] of checks) {
+            if (!sourceId) continue;
+
+            if (!(await find())) {
+                throw new HttpError(400, 'A linked charge does not belong to this patient.');
+            }
+
+            const billed = await prisma.invoiceLine.findFirst({
+                where: { ...key, invoice: { status: { not: 'CANCELLED' } } },
+                select: { id: true }
+            });
+
+            if (billed) throw new HttpError(409, 'A linked charge has already been invoiced.');
+        }
+    }
+
+    const lineData = lines.map(line => ({
+        category: line.category,
+        description: line.description,
+        quantity: line.quantity,
+        unitPrice: line.unitPrice,
+        amount: fromCents(toCents(line.unitPrice) * line.quantity),
+        appointmentId: line.appointmentId || null,
+        labOrderItemId: line.labOrderItemId || null,
+        pharmacySaleId: line.pharmacySaleId || null
+    }));
+
+    const subtotal = lineData.reduce((sum, line) => sum + toCents(line.amount), 0);
+    const discountCents = toCents(discount);
+    const taxCents = toCents(tax);
+
+    if (subtotal <= 0) throw new HttpError(400, 'An invoice needs at least one chargeable line.');
+    if (discountCents > subtotal) throw new HttpError(400, 'Discount cannot exceed the subtotal.');
+
+    const invoice = await prisma.invoice.create({
+        data: {
+            invoiceNumber: newNumber('INV'),
+            patientId,
+            appointmentId: appointmentId || null,
+            status: 'ISSUED',
+            issuedAt: new Date(),
+            dueDate: dueDate || null,
+            subtotal: fromCents(subtotal),
+            discount: fromCents(discountCents),
+            tax: fromCents(taxCents),
+            total: fromCents(subtotal - discountCents + taxCents),
+            createdById: user.id,
+            lines: { create: lineData }
+        },
+        include: invoiceInclude
+    });
+
+    return presentInvoice(invoice);
+}
+
+async function recordPayment(invoiceId, { amount, method, reference }, user) {
+    return prisma.$transaction(async tx => {
+        // Serialise payments on this invoice so two clerks cannot overpay it.
+        await tx.$queryRaw`SELECT 1 FROM "invoices" WHERE "id" = ${invoiceId}::uuid FOR UPDATE`;
+
+        const invoice = await tx.invoice.findUnique({ where: { id: invoiceId } });
+
+        if (!invoice) throw new HttpError(404, 'Invoice not found.');
+
+        if (!['ISSUED', 'PARTIALLY_PAID'].includes(invoice.status)) {
+            throw new HttpError(409, `A payment cannot be recorded on a ${invoice.status.toLowerCase().replace('_', ' ')} invoice.`);
+        }
+
+        const balance = toCents(invoice.total) - toCents(invoice.amountPaid);
+        const cents = toCents(amount);
+
+        if (cents <= 0) throw new HttpError(400, 'Payment must be greater than zero.');
+        if (cents > balance) {
+            throw new HttpError(409, `Payment exceeds the outstanding balance of ${fromCents(balance).toFixed(2)}.`);
+        }
+
+        const paidAfter = toCents(invoice.amountPaid) + cents;
+        const payment = await tx.payment.create({
+            data: {
+                receiptNumber: newNumber('RCT'),
+                invoiceId,
+                amount: fromCents(cents),
+                method,
+                reference: reference || null,
+                receivedById: user.id
+            }
+        });
+
+        await tx.invoice.update({
+            where: { id: invoiceId },
+            data: {
+                amountPaid: fromCents(paidAfter),
+                status: paidAfter === toCents(invoice.total) ? 'PAID' : 'PARTIALLY_PAID'
+            }
+        });
+
+        return payment;
+    }, TX_OPTIONS);
+}
+
+async function cancelInvoice(id, reason) {
+    return prisma.$transaction(async tx => {
+        await tx.$queryRaw`SELECT 1 FROM "invoices" WHERE "id" = ${id}::uuid FOR UPDATE`;
+
+        const invoice = await tx.invoice.findUnique({ where: { id }, include: { payments: true } });
+
+        if (!invoice) throw new HttpError(404, 'Invoice not found.');
+        if (invoice.status === 'CANCELLED') throw new HttpError(409, 'Invoice is already cancelled.');
+        if (invoice.payments.some(payment => payment.status === 'COMPLETED') || toCents(invoice.amountPaid) > 0) {
+            throw new HttpError(409, 'An invoice with payments cannot be cancelled. Refund the payments first.');
+        }
+
+        return tx.invoice.update({ where: { id }, data: { status: 'CANCELLED', cancelReason: reason } });
+    }, TX_OPTIONS);
+}
+
+async function summary() {
+    const [byStatus, today] = await Promise.all([
+        prisma.invoice.groupBy({
+            by: ['status'],
+            where: { status: { not: 'CANCELLED' } },
+            _sum: { total: true, amountPaid: true },
+            _count: { _all: true }
+        }),
+        prisma.payment.aggregate({
+            where: { status: 'COMPLETED', paidAt: { gte: new Date(new Date().setHours(0, 0, 0, 0)) } },
+            _sum: { amount: true }
+        })
+    ]);
+
+    let billed = 0;
+    let collected = 0;
+    const counts = {};
+
+    for (const row of byStatus) {
+        billed += toCents(row._sum.total || 0);
+        collected += toCents(row._sum.amountPaid || 0);
+        counts[row.status] = row._count._all;
+    }
+
+    return {
+        billed: fromCents(billed),
+        collected: fromCents(collected),
+        outstanding: fromCents(billed - collected),
+        collectedToday: Number(today._sum.amount || 0),
+        counts: {
+            DRAFT: counts.DRAFT || 0,
+            ISSUED: counts.ISSUED || 0,
+            PARTIALLY_PAID: counts.PARTIALLY_PAID || 0,
+            PAID: counts.PAID || 0
+        }
+    };
+}
+
+module.exports = {
+    listInvoices,
+    getInvoice,
+    billableItems,
+    createInvoice,
+    recordPayment,
+    cancelInvoice,
+    summary
+};

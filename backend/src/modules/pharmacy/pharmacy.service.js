@@ -1,0 +1,481 @@
+const prisma = require('../../config/database');
+const { HttpError } = require('../../utils/http-error');
+const { newNumber } = require('../../utils/numbers');
+const { patientScopeFilter } = require('../../utils/scope');
+
+const TX_OPTIONS = { timeout: 20000, maxWait: 10000 };
+const NEAR_EXPIRY_DAYS = 60;
+
+function today() {
+    const now = new Date();
+    return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+}
+
+function fullName(person) {
+    return person ? `${person.firstName} ${person.lastName}` : null;
+}
+
+// ---- Medicines ---------------------------------------------------------
+
+function summariseMedicine(medicine) {
+    const start = today();
+    const nearLimit = new Date(start.getTime() + NEAR_EXPIRY_DAYS * 86400000);
+
+    let stock = 0;
+    let expired = 0;
+    let nearExpiry = 0;
+
+    for (const batch of medicine.batches) {
+        if (batch.expiryDate < start) {
+            expired += batch.quantity;
+        } else {
+            stock += batch.quantity;
+            if (batch.expiryDate < nearLimit) nearExpiry += batch.quantity;
+        }
+    }
+
+    const reorderLevel = medicine.reorderLevel;
+
+    return {
+        id: medicine.id,
+        name: medicine.name,
+        genericName: medicine.genericName,
+        strength: medicine.strength,
+        form: medicine.form,
+        manufacturer: medicine.manufacturer,
+        sellingPrice: medicine.sellingPrice,
+        reorderLevel,
+        isActive: medicine.isActive,
+        category: medicine.category ? { id: medicine.category.id, name: medicine.category.name } : null,
+        stock,
+        expiredQuantity: expired,
+        nearExpiryQuantity: nearExpiry,
+        stockStatus: stock === 0 ? 'OUT' : reorderLevel != null && stock <= reorderLevel ? 'LOW' : 'OK',
+        batches: medicine.batches
+            .filter(batch => batch.quantity > 0)
+            .map(batch => ({
+                id: batch.id,
+                batchNumber: batch.batchNumber,
+                expiryDate: batch.expiryDate,
+                quantity: batch.quantity,
+                expired: batch.expiryDate < start
+            }))
+    };
+}
+
+async function listMedicines({ search, status, includeInactive, page, limit }) {
+    const where = {};
+
+    if (!includeInactive) where.isActive = true;
+
+    if (search) {
+        where.OR = [
+            { name: { contains: search, mode: 'insensitive' } },
+            { genericName: { contains: search, mode: 'insensitive' } },
+            { manufacturer: { contains: search, mode: 'insensitive' } }
+        ];
+    }
+
+    const rows = await prisma.medicine.findMany({
+        where,
+        include: {
+            category: true,
+            batches: { orderBy: { expiryDate: 'asc' } }
+        },
+        orderBy: { name: 'asc' },
+        take: 2000
+    });
+
+    let items = rows.map(summariseMedicine);
+
+    if (status === 'LOW') items = items.filter(item => item.stockStatus !== 'OK');
+    if (status === 'OUT') items = items.filter(item => item.stockStatus === 'OUT');
+
+    const total = items.length;
+
+    return {
+        data: items.slice((page - 1) * limit, page * limit),
+        total
+    };
+}
+
+async function stockSummary() {
+    const rows = await prisma.medicine.findMany({
+        where: { isActive: true },
+        include: { batches: true }
+    });
+
+    const items = rows.map(summariseMedicine);
+
+    return {
+        medicines: items.length,
+        lowStock: items.filter(item => item.stockStatus === 'LOW').length,
+        outOfStock: items.filter(item => item.stockStatus === 'OUT').length,
+        expiredUnits: items.reduce((sum, item) => sum + item.expiredQuantity, 0),
+        nearExpiryUnits: items.reduce((sum, item) => sum + item.nearExpiryQuantity, 0)
+    };
+}
+
+async function listCategories() {
+    return prisma.medicineCategory.findMany({ orderBy: { name: 'asc' } });
+}
+
+async function createCategory(name) {
+    return prisma.medicineCategory.create({ data: { name } });
+}
+
+async function createMedicine(data) {
+    return prisma.medicine.create({
+        data,
+        include: { category: true, batches: true }
+    });
+}
+
+async function updateMedicine(id, data) {
+    const existing = await prisma.medicine.findUnique({ where: { id }, select: { id: true } });
+
+    if (!existing) throw new HttpError(404, 'Medicine not found.');
+
+    return prisma.medicine.update({
+        where: { id },
+        data,
+        include: { category: true, batches: true }
+    });
+}
+
+// ---- Stock -------------------------------------------------------------
+
+async function receiveStock(medicineId, { batchNumber, expiryDate, quantity, purchasePrice, supplierId }, user) {
+    const medicine = await prisma.medicine.findUnique({ where: { id: medicineId }, select: { id: true, isActive: true } });
+
+    if (!medicine) throw new HttpError(404, 'Medicine not found.');
+    if (!medicine.isActive) throw new HttpError(409, 'This medicine is inactive.');
+
+    if (expiryDate <= today()) {
+        throw new HttpError(400, 'Expiry date must be in the future.');
+    }
+
+    return prisma.$transaction(async tx => {
+        const existing = await tx.medicineBatch.findUnique({
+            where: { medicineId_batchNumber: { medicineId, batchNumber } }
+        });
+
+        if (existing && existing.expiryDate.getTime() !== expiryDate.getTime()) {
+            throw new HttpError(409, 'This batch number already exists with a different expiry date.');
+        }
+
+        const batch = existing
+            ? await tx.medicineBatch.update({
+                where: { id: existing.id },
+                data: { quantity: { increment: quantity } }
+            })
+            : await tx.medicineBatch.create({
+                data: { medicineId, batchNumber, expiryDate, quantity, purchasePrice, supplierId: supplierId || null }
+            });
+
+        await tx.stockMovement.create({
+            data: {
+                itemType: 'MEDICINE_BATCH',
+                medicineBatchId: batch.id,
+                type: 'PURCHASE_IN',
+                quantityChange: quantity,
+                balanceAfter: batch.quantity,
+                referenceType: 'MedicineBatch',
+                referenceId: batch.id,
+                createdById: user.id
+            }
+        });
+
+        return batch;
+    }, TX_OPTIONS);
+}
+
+async function adjustStock(medicineId, { batchId, quantityChange, reason }, user) {
+    return prisma.$transaction(async tx => {
+        const batch = await tx.medicineBatch.findFirst({ where: { id: batchId, medicineId } });
+
+        if (!batch) throw new HttpError(404, 'Batch not found for this medicine.');
+
+        if (quantityChange < 0) {
+            // Atomic guard: the row is only changed while enough stock remains.
+            const changed = await tx.medicineBatch.updateMany({
+                where: { id: batchId, quantity: { gte: -quantityChange } },
+                data: { quantity: { increment: quantityChange } }
+            });
+
+            if (changed.count === 0) {
+                throw new HttpError(409, 'Not enough stock in this batch for that adjustment.');
+            }
+        } else {
+            await tx.medicineBatch.update({
+                where: { id: batchId },
+                data: { quantity: { increment: quantityChange } }
+            });
+        }
+
+        const updated = await tx.medicineBatch.findUnique({ where: { id: batchId } });
+
+        await tx.stockMovement.create({
+            data: {
+                itemType: 'MEDICINE_BATCH',
+                medicineBatchId: batchId,
+                type: batch.expiryDate < today() && quantityChange < 0 ? 'EXPIRED_WRITE_OFF' : 'ADJUSTMENT',
+                quantityChange,
+                balanceAfter: updated.quantity,
+                referenceType: 'MedicineBatch',
+                referenceId: batchId,
+                reason,
+                createdById: user.id
+            }
+        });
+
+        return updated;
+    }, TX_OPTIONS);
+}
+
+// ---- Prescriptions -----------------------------------------------------
+
+const prescriptionInclude = {
+    patient: { select: { id: true, uhid: true, firstName: true, lastName: true } },
+    items: {
+        include: {
+            medicine: { select: { id: true, name: true, strength: true, form: true, sellingPrice: true } },
+            saleItems: { select: { quantity: true } }
+        }
+    }
+};
+
+function presentPrescription(row) {
+    return {
+        id: row.id,
+        prescriptionNumber: row.prescriptionNumber,
+        status: row.status,
+        diagnosis: row.diagnosis,
+        notes: row.notes,
+        issuedAt: row.issuedAt,
+        doctorName: row.doctorName,
+        patient: row.patient,
+        items: row.items.map(item => {
+            const dispensed = item.saleItems.reduce((sum, sale) => sum + sale.quantity, 0);
+
+            return {
+                id: item.id,
+                medicine: item.medicine,
+                dosage: item.dosage,
+                frequency: item.frequency,
+                durationDays: item.durationDays,
+                route: item.route,
+                instructions: item.instructions,
+                quantity: item.quantity,
+                dispensed,
+                remaining: Math.max(0, item.quantity - dispensed)
+            };
+        })
+    };
+}
+
+async function listPrescriptions({ status, patientId, page, limit }, user, scope) {
+    const where = {};
+
+    if (status) where.status = status;
+    if (patientId) where.patientId = patientId;
+
+    if (scope !== 'ALL') {
+        if (scope === 'OWN') {
+            if (!user.employeeId) throw new HttpError(403, 'You cannot access prescriptions.');
+            where.doctorId = user.employeeId;
+        } else {
+            where.patient = patientScopeFilter(user, scope);
+        }
+    }
+
+    const [total, rows] = await Promise.all([
+        prisma.prescription.count({ where }),
+        prisma.prescription.findMany({
+            where,
+            include: prescriptionInclude,
+            orderBy: { issuedAt: 'desc' },
+            skip: (page - 1) * limit,
+            take: limit
+        })
+    ]);
+
+    return { data: rows.map(presentPrescription), total };
+}
+
+async function createPrescription(user, scope, { patientId, diagnosis, notes, followUpDate, appointmentId, items }) {
+    if (!user.employeeId) {
+        throw new HttpError(403, 'Only a doctor with a linked staff record can write prescriptions.');
+    }
+
+    const doctor = await prisma.doctorProfile.findUnique({
+        where: { employeeId: user.employeeId },
+        include: { employee: { select: { firstName: true, lastName: true } } }
+    });
+
+    if (!doctor) throw new HttpError(403, 'Only doctors can write prescriptions.');
+
+    // Doctors may only prescribe for patients they treat (assigned, booked or admitted).
+    const patient = await prisma.patient.findFirst({
+        where: { id: patientId, ...(scope === 'ALL' ? {} : patientScopeFilter(user, 'ASSIGNED')) },
+        select: { id: true }
+    });
+
+    if (!patient) throw new HttpError(404, 'Patient not found.');
+
+    const medicineIds = [...new Set(items.map(item => item.medicineId))];
+    const medicines = await prisma.medicine.findMany({
+        where: { id: { in: medicineIds }, isActive: true },
+        select: { id: true }
+    });
+
+    if (medicines.length !== medicineIds.length) {
+        throw new HttpError(400, 'One or more medicines do not exist or are inactive.');
+    }
+
+    return prisma.prescription.create({
+        data: {
+            prescriptionNumber: newNumber('RX'),
+            patientId,
+            doctorId: doctor.employeeId,
+            doctorName: `Dr. ${fullName(doctor.employee)}`,
+            doctorRegNo: doctor.medicalRegistrationNumber,
+            appointmentId: appointmentId || null,
+            diagnosis: diagnosis || null,
+            notes: notes || null,
+            followUpDate: followUpDate || null,
+            items: { create: items }
+        },
+        include: prescriptionInclude
+    });
+}
+
+async function cancelPrescription(id) {
+    const rx = await prisma.prescription.findUnique({ where: { id }, include: { items: { include: { saleItems: true } } } });
+
+    if (!rx) throw new HttpError(404, 'Prescription not found.');
+    if (rx.status !== 'ISSUED') {
+        throw new HttpError(409, 'Only a prescription that has not been dispensed can be cancelled.');
+    }
+
+    return prisma.prescription.update({ where: { id }, data: { status: 'CANCELLED' }, include: prescriptionInclude });
+}
+
+// First-expiry-first-out dispensing, atomic. Fails as a whole (nothing is
+// dispensed) unless allowPartial is set.
+async function dispensePrescription(id, { allowPartial }, user) {
+    return prisma.$transaction(async tx => {
+        const rx = await tx.prescription.findUnique({
+            where: { id },
+            include: { items: { include: { medicine: true, saleItems: true } } }
+        });
+
+        if (!rx) throw new HttpError(404, 'Prescription not found.');
+
+        if (!['ISSUED', 'PARTIALLY_DISPENSED'].includes(rx.status)) {
+            throw new HttpError(409, `This prescription is ${rx.status.toLowerCase().replace('_', ' ')} and cannot be dispensed.`);
+        }
+
+        const start = today();
+        const saleItems = [];
+        const shortages = [];
+        const movements = [];
+        let totalCents = 0;
+
+        for (const item of rx.items) {
+            const already = item.saleItems.reduce((sum, sale) => sum + sale.quantity, 0);
+            let needed = item.quantity - already;
+
+            if (needed <= 0) continue;
+
+            const batches = await tx.medicineBatch.findMany({
+                where: { medicineId: item.medicineId, quantity: { gt: 0 }, expiryDate: { gte: start } },
+                orderBy: { expiryDate: 'asc' }
+            });
+
+            for (const batch of batches) {
+                if (needed === 0) break;
+
+                const take = Math.min(batch.quantity, needed);
+                const changed = await tx.medicineBatch.updateMany({
+                    where: { id: batch.id, quantity: { gte: take } },
+                    data: { quantity: { decrement: take } }
+                });
+
+                if (changed.count === 0) continue; // someone else took it; try the next batch
+
+                needed -= take;
+                saleItems.push({
+                    batchId: batch.id,
+                    prescriptionItemId: item.id,
+                    quantity: take,
+                    unitPrice: item.medicine.sellingPrice
+                });
+                movements.push({ batchId: batch.id, quantity: take });
+                totalCents += Math.round(Number(item.medicine.sellingPrice) * 100) * take;
+            }
+
+            if (needed > 0) {
+                shortages.push({ medicine: item.medicine.name, missing: needed });
+            }
+        }
+
+        if (shortages.length && (!allowPartial || saleItems.length === 0)) {
+            throw new HttpError(409, 'Not enough unexpired stock to dispense this prescription.', {
+                details: { shortages }
+            });
+        }
+
+        const sale = await tx.pharmacySale.create({
+            data: {
+                saleNumber: newNumber('SAL'),
+                patientId: rx.patientId,
+                prescriptionId: rx.id,
+                soldById: user.id,
+                total: totalCents / 100,
+                items: { create: saleItems }
+            },
+            include: { items: true }
+        });
+
+        for (const move of movements) {
+            const batch = await tx.medicineBatch.findUnique({ where: { id: move.batchId } });
+
+            await tx.stockMovement.create({
+                data: {
+                    itemType: 'MEDICINE_BATCH',
+                    medicineBatchId: move.batchId,
+                    type: 'DISPENSE_OUT',
+                    quantityChange: -move.quantity,
+                    balanceAfter: batch.quantity,
+                    referenceType: 'PharmacySale',
+                    referenceId: sale.id,
+                    createdById: user.id
+                }
+            });
+        }
+
+        await tx.prescription.update({
+            where: { id },
+            data: { status: shortages.length ? 'PARTIALLY_DISPENSED' : 'DISPENSED' }
+        });
+
+        return { sale, shortages };
+    }, TX_OPTIONS);
+}
+
+module.exports = {
+    listMedicines,
+    stockSummary,
+    listCategories,
+    createCategory,
+    createMedicine,
+    updateMedicine,
+    receiveStock,
+    adjustStock,
+    listPrescriptions,
+    createPrescription,
+    cancelPrescription,
+    dispensePrescription,
+    summariseMedicine
+};

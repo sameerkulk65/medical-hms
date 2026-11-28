@@ -22,6 +22,9 @@ const patientRoutes = require('./modules/patients/patient.routes');
 const dashboardRoutes = require('./modules/dashboard/dashboard.routes');
 const staffRoutes = require('./modules/staff/staff.routes');
 const appointmentRoutes = require('./modules/appointments/appointment.routes');
+const pharmacyRoutes = require('./modules/pharmacy/pharmacy.routes');
+const labRoutes = require('./modules/lab/lab.routes');
+const billingRoutes = require('./modules/billing/billing.routes');
 
 const app = express();
 
@@ -84,6 +87,9 @@ app.use('/api/patients', patientRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/staff', staffRoutes);
 app.use('/api/appointments', appointmentRoutes);
+app.use('/api/pharmacy', pharmacyRoutes);
+app.use('/api/lab', labRoutes);
+app.use('/api/billing', billingRoutes);
 
 // Unknown API routes and errors
 app.use('/api', notFoundHandler);
