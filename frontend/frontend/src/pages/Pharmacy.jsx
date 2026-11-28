@@ -198,7 +198,7 @@ function MedicinesTab() {
         <StatCard label="Active medicines" value={summary.data?.medicines ?? 0} loading={summary.loading && !summary.data} />
         <StatCard label="Low stock" value={summary.data?.lowStock ?? 0} tone={summary.data?.lowStock ? 'warning' : 'success'} loading={summary.loading && !summary.data} />
         <StatCard label="Out of stock" value={summary.data?.outOfStock ?? 0} tone={summary.data?.outOfStock ? 'danger' : 'success'} loading={summary.loading && !summary.data} />
-        <StatCard label="Expiring within 60 days" value={summary.data?.nearExpiryUnits ?? 0} hint="units" tone={summary.data?.nearExpiryUnits ? 'warning' : 'success'} loading={summary.loading && !summary.data} />
+        <StatCard label="Expiring within 60 days" value={summary.data?.nearExpiryMedicines ?? 0} hint={`${summary.data?.nearExpiryUnits ?? 0} units · ${summary.data?.expiredUnits ?? 0} already expired`} tone={summary.data?.nearExpiryMedicines ? 'warning' : 'success'} loading={summary.loading && !summary.data} />
       </div>
 
       <Panel flush>

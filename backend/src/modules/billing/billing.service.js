@@ -107,7 +107,8 @@ async function billableItems(patientId) {
     };
 }
 
-async function createInvoice(user, { patientId, appointmentId, dueDate, discount, tax, lines }) {
+// options (seed scripts only): invoiceNumber, issuedAt. Normal requests omit them.
+async function createInvoice(user, { patientId, appointmentId, dueDate, discount, tax, lines }, options = {}) {
     const patient = await prisma.patient.findUnique({ where: { id: patientId }, select: { id: true } });
 
     if (!patient) throw new HttpError(404, 'Patient not found.');
@@ -162,11 +163,12 @@ async function createInvoice(user, { patientId, appointmentId, dueDate, discount
 
     const invoice = await prisma.invoice.create({
         data: {
-            invoiceNumber: newNumber('INV'),
+            invoiceNumber: options.invoiceNumber || newNumber('INV'),
             patientId,
             appointmentId: appointmentId || null,
             status: 'ISSUED',
-            issuedAt: new Date(),
+            issuedAt: options.issuedAt || new Date(),
+            ...(options.issuedAt ? { createdAt: options.issuedAt } : {}),
             dueDate: dueDate || null,
             subtotal: fromCents(subtotal),
             discount: fromCents(discountCents),
@@ -181,7 +183,8 @@ async function createInvoice(user, { patientId, appointmentId, dueDate, discount
     return presentInvoice(invoice);
 }
 
-async function recordPayment(invoiceId, { amount, method, reference }, user) {
+// options (seed scripts only): receiptNumber, paidAt.
+async function recordPayment(invoiceId, { amount, method, reference }, user, options = {}) {
     return prisma.$transaction(async tx => {
         // Serialise payments on this invoice so two clerks cannot overpay it.
         await tx.$queryRaw`SELECT 1 FROM "invoices" WHERE "id" = ${invoiceId}::uuid FOR UPDATE`;
@@ -205,7 +208,8 @@ async function recordPayment(invoiceId, { amount, method, reference }, user) {
         const paidAfter = toCents(invoice.amountPaid) + cents;
         const payment = await tx.payment.create({
             data: {
-                receiptNumber: newNumber('RCT'),
+                receiptNumber: options.receiptNumber || newNumber('RCT'),
+                ...(options.paidAt ? { paidAt: options.paidAt } : {}),
                 invoiceId,
                 amount: fromCents(cents),
                 method,
@@ -243,7 +247,7 @@ async function cancelInvoice(id, reason) {
 }
 
 async function summary() {
-    const [byStatus, today] = await Promise.all([
+    const [byStatus, today, revenue] = await Promise.all([
         prisma.invoice.groupBy({
             by: ['status'],
             where: { status: { not: 'CANCELLED' } },
@@ -253,7 +257,8 @@ async function summary() {
         prisma.payment.aggregate({
             where: { status: 'COMPLETED', paidAt: { gte: new Date(new Date().setHours(0, 0, 0, 0)) } },
             _sum: { amount: true }
-        })
+        }),
+        prisma.payment.aggregate({ where: { status: 'COMPLETED' }, _sum: { amount: true } })
     ]);
 
     let billed = 0;
@@ -266,7 +271,13 @@ async function summary() {
         counts[row.status] = row._count._all;
     }
 
+    const invoiceCount = Object.values(counts).reduce((sum, value) => sum + value, 0);
+
     return {
+        totalInvoices: invoiceCount,
+        paidInvoices: counts.PAID || 0,
+        pendingInvoices: (counts.ISSUED || 0) + (counts.PARTIALLY_PAID || 0),
+        totalRevenue: Number(revenue._sum.amount || 0),
         billed: fromCents(billed),
         collected: fromCents(collected),
         outstanding: fromCents(billed - collected),

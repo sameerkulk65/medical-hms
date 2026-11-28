@@ -72,11 +72,17 @@ app.use('/api', rateLimit({
     }
 }));
 
-// Health check
+// Health check. `modules` lists the route groups this running process has mounted,
+// so a backend that was started before a module existed is easy to spot.
+const MODULES = ['auth', 'patients', 'dashboard', 'staff', 'appointments', 'pharmacy', 'lab', 'billing'];
+const startedAt = new Date().toISOString();
+
 app.get('/api/health', (req, res) => {
     res.status(200).json({
         success: true,
         message: 'Medicare HMS V2 backend is running',
+        modules: MODULES,
+        startedAt,
         timestamp: new Date().toISOString()
     });
 });

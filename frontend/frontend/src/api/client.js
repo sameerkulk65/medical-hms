@@ -103,6 +103,16 @@ export async function api(path, options = {}) {
   }
 
   if (!response.ok) {
+    // The backend answers unknown routes with 404 'API endpoint not found'. For a route
+    // that exists in this codebase that means the running backend is older than the
+    // frontend, so say so instead of showing a bare 404.
+    if (response.status === 404 && /endpoint not found/i.test(data.message || '')) {
+      throw new ApiError(
+        `The server does not have ${data.endpoint || 'this endpoint'}. The backend is probably running older code: stop it and start it again with npm start.`,
+        404
+      );
+    }
+
     throw new ApiError(data.message || 'Request failed.', response.status, data.errors);
   }
 

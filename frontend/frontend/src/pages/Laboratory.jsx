@@ -245,10 +245,10 @@ function OrdersTab() {
   return (
     <>
       <div className="hms-stats">
-        <StatCard label="Awaiting sample" value={summary.data?.ordered ?? 0} tone={summary.data?.ordered ? 'warning' : ''} loading={summary.loading && !summary.data} />
-        <StatCard label="Sample collected" value={summary.data?.sampleCollected ?? 0} loading={summary.loading && !summary.data} />
-        <StatCard label="In processing" value={summary.data?.inProcessing ?? 0} loading={summary.loading && !summary.data} />
-        <StatCard label="Completed" value={summary.data?.completed ?? 0} tone="success" loading={summary.loading && !summary.data} />
+        <StatCard label="Tests in catalogue" value={summary.data?.totalTests ?? 0} loading={summary.loading && !summary.data} />
+        <StatCard label="Pending orders" value={summary.data?.pendingOrders ?? 0} hint={`${summary.data?.ordered ?? 0} awaiting sample · ${summary.data?.inProcessing ?? 0} processing`} tone={summary.data?.pendingOrders ? 'warning' : 'success'} loading={summary.loading && !summary.data} />
+        <StatCard label="Completed orders" value={summary.data?.completed ?? 0} tone="success" loading={summary.loading && !summary.data} />
+        <StatCard label="Verified reports" value={summary.data?.verifiedReports ?? 0} tone="success" loading={summary.loading && !summary.data} />
       </div>
 
       <Panel flush>

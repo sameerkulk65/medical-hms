@@ -134,7 +134,8 @@ async function getOrder(id, user, scope) {
     return presentOrder(order);
 }
 
-async function createOrder(user, scope, { patientId, priority, testIds, appointmentId }) {
+// options (seed scripts only): orderNumber, orderedAt.
+async function createOrder(user, scope, { patientId, priority, testIds, appointmentId }, options = {}) {
     const patient = await prisma.patient.findFirst({
         where: { id: patientId, ...(scope === 'ALL' ? {} : patientScopeFilter(user, scope)) },
         select: { id: true }
@@ -157,7 +158,8 @@ async function createOrder(user, scope, { patientId, priority, testIds, appointm
 
     const order = await prisma.labOrder.create({
         data: {
-            orderNumber: newNumber('LAB'),
+            orderNumber: options.orderNumber || newNumber('LAB'),
+            ...(options.orderedAt ? { orderedAt: options.orderedAt } : {}),
             patientId,
             priority,
             appointmentId: appointmentId || null,
@@ -281,10 +283,17 @@ async function cancelOrder(id) {
 
 async function summary(user, scope) {
     const where = scopeWhere(user, scope);
-    const rows = await prisma.labOrder.groupBy({ by: ['status'], where, _count: { _all: true } });
+    const [rows, totalTests, verifiedReports] = await Promise.all([
+        prisma.labOrder.groupBy({ by: ['status'], where, _count: { _all: true } }),
+        prisma.labTest.count({ where: { isActive: true } }),
+        prisma.labResult.count({ where: { verifiedAt: { not: null }, orderItem: { order: where } } })
+    ]);
     const counts = Object.fromEntries(rows.map(row => [row.status, row._count._all]));
 
     return {
+        totalTests,
+        pendingOrders: (counts.ORDERED || 0) + (counts.SAMPLE_COLLECTED || 0) + (counts.IN_PROCESSING || 0),
+        verifiedReports,
         ordered: counts.ORDERED || 0,
         sampleCollected: counts.SAMPLE_COLLECTED || 0,
         inProcessing: counts.IN_PROCESSING || 0,

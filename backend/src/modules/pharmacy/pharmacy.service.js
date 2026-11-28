@@ -111,6 +111,7 @@ async function stockSummary() {
         medicines: items.length,
         lowStock: items.filter(item => item.stockStatus === 'LOW').length,
         outOfStock: items.filter(item => item.stockStatus === 'OUT').length,
+        nearExpiryMedicines: items.filter(item => item.nearExpiryQuantity > 0).length,
         expiredUnits: items.reduce((sum, item) => sum + item.expiredQuantity, 0),
         nearExpiryUnits: items.reduce((sum, item) => sum + item.nearExpiryQuantity, 0)
     };
@@ -303,7 +304,8 @@ async function listPrescriptions({ status, patientId, page, limit }, user, scope
     return { data: rows.map(presentPrescription), total };
 }
 
-async function createPrescription(user, scope, { patientId, diagnosis, notes, followUpDate, appointmentId, items }) {
+// options (seed scripts only): prescriptionNumber, issuedAt.
+async function createPrescription(user, scope, { patientId, diagnosis, notes, followUpDate, appointmentId, items }, options = {}) {
     if (!user.employeeId) {
         throw new HttpError(403, 'Only a doctor with a linked staff record can write prescriptions.');
     }
@@ -335,7 +337,8 @@ async function createPrescription(user, scope, { patientId, diagnosis, notes, fo
 
     return prisma.prescription.create({
         data: {
-            prescriptionNumber: newNumber('RX'),
+            prescriptionNumber: options.prescriptionNumber || newNumber('RX'),
+            ...(options.issuedAt ? { issuedAt: options.issuedAt } : {}),
             patientId,
             doctorId: doctor.employeeId,
             doctorName: `Dr. ${fullName(doctor.employee)}`,

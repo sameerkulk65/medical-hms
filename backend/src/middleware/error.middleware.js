@@ -69,7 +69,9 @@ function mapError(err) {
 function notFoundHandler(req, res) {
     res.status(404).json({
         success: false,
-        message: 'API endpoint not found.'
+        message: 'API endpoint not found.',
+        // Helps tell a typo apart from a backend that was started before this route existed.
+        endpoint: `${req.method} ${(req.originalUrl || req.url).split('?')[0]}`
     });
 }
 

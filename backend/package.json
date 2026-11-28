@@ -10,7 +10,9 @@
     "dev": "nodemon src/server.js",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
-    "prisma:status": "prisma migrate status"
+    "prisma:status": "prisma migrate status",
+    "seed:system": "node prisma/seed/system-seed.js",
+    "seed:demo": "node prisma/seed/demo-data.js"
   },
   "keywords": [],
   "author": "",

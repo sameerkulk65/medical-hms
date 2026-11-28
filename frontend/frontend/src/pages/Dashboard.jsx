@@ -52,16 +52,16 @@ export default function Dashboard({ navigate }) {
           {pharmacy.data && (
             <>
               <StatCard label="Low-stock medicines" value={pharmacy.data.lowStock + pharmacy.data.outOfStock} tone={pharmacy.data.lowStock + pharmacy.data.outOfStock ? 'warning' : 'success'} hint={`${pharmacy.data.outOfStock} out of stock`} />
-              <StatCard label="Near-expiry units" value={pharmacy.data.nearExpiryUnits} tone={pharmacy.data.nearExpiryUnits ? 'warning' : 'success'} hint={`${pharmacy.data.expiredUnits} already expired`} />
+              <StatCard label="Expiring within 60 days" value={pharmacy.data.nearExpiryMedicines} tone={pharmacy.data.nearExpiryMedicines ? 'warning' : 'success'} hint={`${pharmacy.data.nearExpiryUnits} units · ${pharmacy.data.expiredUnits} already expired`} />
             </>
           )}
           {lab.data && (
-            <StatCard label="Lab tests in progress" value={lab.data.ordered + lab.data.sampleCollected + lab.data.inProcessing} hint={`${lab.data.completed} completed`} />
+            <StatCard label="Pending lab orders" value={lab.data.pendingOrders} tone={lab.data.pendingOrders ? 'warning' : 'success'} hint={`${lab.data.completed} completed · ${lab.data.verifiedReports} verified`} />
           )}
           {billing.data && (
             <>
               <StatCard label="Outstanding balance" value={formatMoney(billing.data.outstanding)} tone={billing.data.outstanding > 0 ? 'warning' : 'success'} />
-              <StatCard label="Collected today" value={formatMoney(billing.data.collectedToday)} tone="success" />
+              <StatCard label="Total revenue" value={formatMoney(billing.data.totalRevenue)} tone="success" hint={`${billing.data.paidInvoices} of ${billing.data.totalInvoices} invoices paid`} />
             </>
           )}
         </div>
