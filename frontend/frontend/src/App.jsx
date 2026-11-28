@@ -2,11 +2,10 @@ import medicalBrandIcon from './assets/medicare-medical-brand-icon.png';
 import { useEffect, useState } from 'react';
 import './App.css';
 
-// Set VITE_API_URL (e.g. in frontend/frontend/.env.local) to point at another
-// backend. The previous dev-tunnel address remains the fallback.
-const API_URL =
-  import.meta.env.VITE_API_URL ||
-  'https://q9h0zz36-5000.inc1.devtunnels.ms/api';
+// Default: same-origin '/api'. In development Vite proxies it to the backend on
+// port 5000 (see vite.config.js). Set VITE_API_URL (full URL ending in /api) in
+// frontend/frontend/.env.local only when the API is hosted on another origin.
+const API_URL = import.meta.env.VITE_API_URL || '/api';
 
 const emptyPatient = {
   firstName: '',

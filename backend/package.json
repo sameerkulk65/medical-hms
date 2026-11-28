@@ -7,7 +7,10 @@
     "test": "node --test \"test/*.test.js\"",
     "check": "node scripts/check-syntax.js",
     "start": "node src/server.js",
-    "dev": "nodemon src/server.js"
+    "dev": "nodemon src/server.js",
+    "prisma:generate": "prisma generate",
+    "prisma:validate": "prisma validate",
+    "prisma:status": "prisma migrate status"
   },
   "keywords": [],
   "author": "",

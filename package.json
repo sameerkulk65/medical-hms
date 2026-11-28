@@ -1,0 +1,18 @@
+{
+  "name": "medicare-hms-v2",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Medicare Hospital Management System V2 (Express + Prisma + PostgreSQL backend, React + Vite frontend)",
+  "scripts": {
+    "setup": "npm --prefix backend install && npm --prefix frontend/frontend install && npm --prefix backend run prisma:generate",
+    "start": "node scripts/start.js",
+    "start:prod": "node scripts/start.js --prod",
+    "build": "npm --prefix frontend/frontend run build",
+    "test": "npm --prefix backend test",
+    "check": "npm --prefix backend run check",
+    "db:status": "npm --prefix backend run prisma:status"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
