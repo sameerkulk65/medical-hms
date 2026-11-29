@@ -1,5 +1,9 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
+const { z } = require('zod');
+
+const sessionsService = require('./auth.sessions');
+const { HttpError } = require('../../utils/http-error');
 
 const authController = require('./auth.controller');
 const recoveryController = require('./auth.recovery.controller');
@@ -101,5 +105,42 @@ router.post(
     changePasswordLimiter,
     authController.changePassword
 );
+
+// The caller's own sessions. Ownership is enforced in the sessions module: every
+// query is limited to req.user.id. The browser must call these from the app's own origin.
+const sessionsLimiter = limiter({
+    limit: 60,
+    keyGenerator: req => `sessions:${req.user.id}`,
+    message: { success: false, message: 'Too many requests. Please try again later.' }
+});
+
+router.use('/sessions', authenticate, requirePasswordChangeCompleted, sessionsLimiter);
+
+router.get('/sessions', async (req, res) => {
+    const { sessions, currentKnown } = await sessionsService.list(req);
+
+    res.status(200).json({ success: true, data: sessions, currentKnown });
+});
+
+// Declared before /sessions/:id so "others" is not read as an id.
+router.post('/sessions/revoke-others', requireTrustedOrigin, async (req, res) => {
+    const count = await sessionsService.revokeOthers(req);
+
+    res.status(200).json({
+        success: true,
+        message: count === 0 ? 'There were no other signed-in devices.' : `Signed out ${count} other session${count === 1 ? '' : 's'}.`,
+        count
+    });
+});
+
+router.delete('/sessions/:id', requireTrustedOrigin, async (req, res) => {
+    if (!z.string().uuid().safeParse(req.params.id).success) {
+        throw new HttpError(400, 'Invalid identifier.');
+    }
+
+    await sessionsService.revokeOne(req, req.params.id);
+
+    res.status(200).json({ success: true, message: 'Session ended.' });
+});
 
 module.exports = router;

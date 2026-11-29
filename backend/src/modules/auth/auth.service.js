@@ -465,6 +465,8 @@ module.exports = {
     refresh,
     logout,
     changePassword,
+    // used by the sessions module to recognise the caller's own session
+    hashRefreshToken,
     // exported for tests
     REFRESH_REUSE_GRACE_MS
 };

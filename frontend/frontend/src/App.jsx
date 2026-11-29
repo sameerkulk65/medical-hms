@@ -18,6 +18,7 @@ import Admissions from './pages/Admissions';
 import Discharges from './pages/Discharges';
 import Insurance from './pages/Insurance';
 import AuditLog from './pages/AuditLog';
+import Sessions from './pages/Sessions';
 
 const AUTH_ROUTES = ['login', 'register', 'forgot-password', 'reset-password'];
 
@@ -101,6 +102,8 @@ function Shell() {
     page = <Insurance />;
   } else if (route === 'audit') {
     page = <AuditLog />;
+  } else if (route === 'sessions') {
+    page = <Sessions />;
   }
 
   return <Layout route={item ? route : 'dashboard'} navigate={navigate}>{page}</Layout>;

@@ -16,7 +16,8 @@ export const NAV_ITEMS = [
   { path: 'laboratory', label: 'Laboratory', title: 'Laboratory', permission: 'lab:read' },
   { path: 'billing', label: 'Billing', title: 'Billing & Payments', permission: 'billing:read' },
   { path: 'insurance', label: 'Insurance Management', title: 'Insurance Management', permission: 'insurance:read' },
-  { path: 'audit', label: 'Audit Log', title: 'Audit Log', permission: 'audit:read' }
+  { path: 'audit', label: 'Audit Log', title: 'Audit Log', permission: 'audit:read' },
+  { path: 'sessions', label: 'My Sessions', title: 'My Sessions', permission: null }
 ];
 
 function readTheme() {
