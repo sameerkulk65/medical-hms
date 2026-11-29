@@ -10,7 +10,7 @@ A hospital management system: patients, appointments, admissions and discharge, 
 |---|---|
 | Backend | Node.js, Express 5, Prisma 6.19, PostgreSQL (Neon), JWT (access token + rotating refresh cookie), Zod, bcrypt |
 | Frontend | React 19, Vite (no router or UI library: a small hash router and shared components) |
-| Database | PostgreSQL, 78 tables, versioned Prisma migrations |
+| Database | PostgreSQL, 78 tables, six versioned Prisma migrations |
 | Tests | `node:test` with an in-memory fake database |
 
 ## Quick start
@@ -72,7 +72,7 @@ npm run prisma:deploy
 ```
 
 - Use only `migrate deploy` on the Neon database. Never `migrate dev`, `migrate reset` or `db push`.
-- There are four migrations. They only ever add: nothing is dropped. Delete protection and audit rules are enforced in the database itself (records are archived or changed in status, never deleted).
+- There are six migrations. They only ever add: nothing is dropped. Delete protection and audit rules are enforced in the database itself (records are archived or changed in status, never deleted).
 - First-time roles, permissions and departments:
 
 ```powershell
@@ -125,17 +125,20 @@ Adds fictional records: 15 patients, 6 doctors, 8 nurses, 15 appointments, 15 me
 
 | Module | What it does |
 |---|---|
-| Dashboard | Live counts and recent activity from the database |
-| Patients | Register, search, edit, archive; profile with history, documents, admissions and insurance |
+| Dashboard | Live counts and role-aware widgets (patients, appointments, admissions and bed occupancy, insurance, pharmacy alerts, lab, billing) |
+| Patients | Register, search, edit, archive; profile with a clinical record (vital signs, medical history), documents, admissions, prescriptions, invoices and insurance; printable registration form |
 | Appointments | Book, reschedule, cancel, track status; doctor availability; conflicts prevented |
 | Admissions | Admit with ward, room and bed; bed locking; bed moves; wards and beds management |
 | Discharge Management | Discharge summary, history, printable summary |
 | Doctors / Nurses | Directory, profiles, weekly availability |
-| Pharmacy | Medicines, categories, stock receipts and adjustments, prescriptions, first-expiry-first-out dispensing |
-| Laboratory | Test catalogue, orders, sample collection, results, verification |
-| Billing | Invoices from real charges, payments, balances (overpayment refused) |
+| Pharmacy | Medicines, categories, stock receipts and adjustments, prescriptions (printable), first-expiry-first-out dispensing, low-stock and expiry filters |
+| Laboratory | Test catalogue, orders, sample collection, results, verification, printable report |
+| Billing | Invoices from real charges, payments, balances (overpayment refused), printable invoice and payment receipt |
 | Insurance | Providers, policies, staff-recorded eligibility, pre-authorizations, claims, settlements |
-| Patient documents | Upload PDF/JPG/PNG (file picker or phone camera), preview, download, history, private storage |
+| Patient documents | Upload PDF/JPG/PNG (file picker or phone camera), a record checklist by type, preview, download, history, private storage |
+| Audit Log | Read-only trail of who did what, with filters and CSV export (Super Admin and Hospital Admin) |
+| My Sessions | Every signed-in user can see their devices and sign out one or all others |
+| Staff accounts | Super Admin and Hospital Admin create logins for staff (one-time password), activate, deactivate, change role, reset password, end sessions; nurse ward assignments |
 
 Insurance is an **internal workflow**. Nothing is sent to an insurer, and eligibility is recorded by staff, not checked live. External submission needs an authorised insurer integration.
 
@@ -143,7 +146,23 @@ Insurance is an **internal workflow**. Nothing is sent to an insurer, and eligib
 
 Access is enforced by the backend on every request (see `docs/PERMISSIONS.md` and `backend/prisma/permissions.matrix.json`). Roles: Super Admin, Hospital Admin, Doctor, Nurse, Receptionist, Pharmacist, Lab Technician, Accountant (billing), HR Manager. The sidebar only shows what a role may open, but hiding is cosmetic.
 
+**Who sees which patients.** Doctors see their assigned patients. A nurse sees only the patients currently admitted to a ward they are assigned to (an administrator assigns wards on the nurse's profile; ending an assignment keeps it as history). Nurses see nothing until they are assigned. Receptionists, accountants and administrators see all patients, but only roles holding `reports:read` (doctors, nurses, lab technicians, administrators) see clinical records such as vital signs and medical history. HR Manager can read staff information but cannot change staff records or accounts. Super Admin accounts cannot be changed through the application.
+
 Patient documents are checked per category: clinical files follow the `reports` permissions, admission and discharge files follow admissions and discharge, insurance files follow insurance. Only an administrator can remove a document, and removal keeps the record. Every upload, view, download, denial and removal is logged.
+
+## Patient records and printing
+
+Each patient's **Documents** tab is organised by record type: registration forms, admission forms, discharge summaries, doctor prescriptions, laboratory reports, medical reports, consent forms, insurance documents, previous medical records and other documents. It shows how many files exist for each type (only types the user may see), filters the list by type, and links to the records the system generates itself. The **Clinical record** tab holds vital signs (with screening flags) and medical history; entries are added, never edited or deleted.
+
+Printable records use the browser's print dialog, so **Print / save as PDF** works without any extra software: patient registration form, prescription, invoice, payment receipt, laboratory report and discharge summary. Billing receipts are printed from each invoice rather than uploaded (an uploadable category would need a database change: see `docs/NEXT_PHASE_REQUIREMENTS.md`).
+
+## Documentation
+
+- `docs/FEATURE_STATUS.md`: what is complete, partial and missing, and the evidence for each
+- `docs/NEXT_PHASE_REQUIREMENTS.md`: what each missing feature needs (migrations, accounts, decisions)
+- `docs/BACKUP_AND_RECOVERY.md`: backing up and restoring the database and the uploaded files
+- `docs/PERMISSIONS.md`: roles, permissions and scope rules
+- `docs/REVIEW_AND_STATUS.md`: review history
 
 ## Tests
 
@@ -183,7 +202,7 @@ npm run check:deploy -- https://your-public-address
 
 It reports whether the API is reachable at that address, whether the server uses the same database as `backend/.env`, whether it can reach it, whether CORS and the session cookie suit the page address, and whether email is configured. A server pointing at a different (for example empty) database is the classic reason every sign-in says "Invalid login credentials or account access is unavailable": the account simply does not exist there.
 
-Run the database migrations against the production database with `npm run prisma:deploy` before first use, and create the administrator there (see "Administrator login").
+Run the database migrations against the production database with `npm run prisma:deploy` before first use, and create the administrator there (see "Administrator login"). Take a backup first and plan how uploaded files survive redeploys: see `docs/BACKUP_AND_RECOVERY.md`.
 
 ## Troubleshooting
 

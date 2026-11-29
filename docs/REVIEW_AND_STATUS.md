@@ -97,3 +97,12 @@ Production or real patient data: not ready.
 - **Demo data:** `npm run seed:demo` (idempotent, guarded).
 - **Tests:** 68 backend tests against an in-memory fake database. Real-database behaviour is checked separately by running the application against Neon.
 - **Still open:** nurse and "assigned" scopes for non-doctors, staff login accounts, emergency/ambulance/inventory/analytics modules, virus scanning of uploads, production hardening.
+
+## Update 2026-11-29: Phase 1 completed and final review
+
+- **Phase 1 features added** (each its own commit): Audit Log viewer, session management, staff account management, doctor and nurse patient scope with ward assignments.
+- **Added in the final pass:** patient record checklist by type, printable registration form, prescription, invoice, receipt and lab report, clinical record (vital signs, medical history), pharmacy expiry filters, wider dashboard, backup and recovery guide, feature status and next-phase requirement documents.
+- **Security fixes found by review:** a search term replaced a doctor's own scope on the discharge list; a doctor lost access to an admitted patient once treatment started; malformed staff ids reached the database layer; the permission matrix gave HR Manager staff write permissions. All fixed and tested. The live database may still hold the old HR rows: see NEXT_PHASE_REQUIREMENTS.md section D.
+- **Dependencies audited:** frontend 0 vulnerabilities; backend 6 (4 high, 2 moderate), all in the Prisma command-line tool and the nodemon file watcher, fixed only by a Prisma 7 major upgrade. Not applied.
+- **Tests:** 160 backend tests pass, syntax check and frontend build pass. They use a fake database; nothing from this phase has been run against Neon. Items 2, 3, 8 and 9 of the earlier "still open" list are resolved or superseded: see `docs/FEATURE_STATUS.md` for the current state.
+- **Migrations:** none added. No migration, seed or write against Neon was run in this phase.
