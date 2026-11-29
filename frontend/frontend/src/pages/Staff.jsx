@@ -216,7 +216,115 @@ function AccountPanel({ row, onChanged, onIssued }) {
   );
 }
 
-function ProfileModal({ member, onClose, onEditSchedule, canEditSchedule, accountRow, onAccountChanged, onIssued }) {
+const WARD_TONE = { current: 'ACTIVE', scheduled: 'SCHEDULED', ended: 'INACTIVE' };
+
+// A nurse sees the patients admitted to the wards listed here as current, and
+// nothing else. Ending an assignment keeps it in this list as history.
+function WardAssignments({ nurse, canManage }) {
+  const { toast, confirm } = useFeedback();
+  const list = useAsync(() => api(`/staff/nurses/${nurse.id}/wards`).then(res => res.data), [nurse.id]);
+  const wards = useAsync(() => (canManage ? api('/staff/wards').then(res => res.data) : Promise.resolve([])), [canManage]);
+  const [wardId, setWardId] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState('');
+
+  const rows = list.data || [];
+  const taken = new Set(rows.filter(row => row.status !== 'ended').map(row => row.ward.id));
+  const free = (wards.data || []).filter(ward => !taken.has(ward.id));
+
+  async function assign(event) {
+    event.preventDefault();
+
+    if (!wardId) return toast.error('Choose a ward.');
+
+    setBusy('assign');
+
+    try {
+      const body = { wardId };
+
+      if (fromDate) body.fromDate = fromDate;
+      if (reason.trim()) body.reason = reason.trim();
+
+      toast.success((await api(`/staff/nurses/${nurse.id}/wards`, { method: 'POST', body })).message);
+      setWardId('');
+      setFromDate('');
+      setReason('');
+      list.reload();
+    } catch (error) {
+      toast.error(error);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function end(row) {
+    const ok = await confirm({
+      title: 'End ward assignment',
+      message: `${fullName(nurse)} will no longer see the patients in ${row.ward.name}. The assignment stays in the history.`,
+      confirmLabel: 'End assignment',
+      danger: true
+    });
+
+    if (!ok) return;
+
+    setBusy(row.id);
+
+    try {
+      toast.success((await api(`/staff/nurses/${nurse.id}/wards/${row.id}/end`, { method: 'POST' })).message);
+      list.reload();
+    } catch (error) {
+      toast.error(error);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  return (
+    <>
+      <h4 style={{ margin: '20px 0 8px' }}>Ward assignments</h4>
+      <p className="hms-muted" style={{ margin: '0 0 8px' }}>This nurse sees only the patients currently admitted to a ward marked current below.</p>
+      <ErrorBanner error={list.error} onRetry={list.reload} />
+
+      {list.loading && !list.data ? <Spinner /> : rows.length === 0 && !list.error ? (
+        <p className="hms-muted">No ward assignments yet, so this nurse sees no patients.</p>
+      ) : (
+        <div className="hms-table-wrap">
+          <table className="hms-table">
+            <thead><tr><th>Ward</th><th>From</th><th>Until</th><th>Status</th><th /></tr></thead>
+            <tbody>
+              {rows.map(row => (
+                <tr key={row.id}>
+                  <td>{row.ward.name}{row.reason && <><br /><small className="hms-muted">{row.reason}</small></>}</td>
+                  <td>{formatDate(row.fromDate)}</td>
+                  <td>{row.toDate ? formatDate(row.toDate) : 'Open-ended'}</td>
+                  <td><Badge value={WARD_TONE[row.status]} label={row.status} /></td>
+                  <td>{canManage && row.status !== 'ended' && <button type="button" className="hms-btn small danger-ghost" disabled={Boolean(busy)} onClick={() => end(row)}>{busy === row.id ? 'Ending…' : 'End'}</button>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {canManage && (
+        <form onSubmit={assign} className="hms-inline-form" style={{ marginTop: 12 }}>
+          <Field label="Assign to ward">
+            <select value={wardId} onChange={event => setWardId(event.target.value)}>
+              <option value="">Choose a ward</option>
+              {free.map(ward => <option key={ward.id} value={ward.id}>{ward.name}</option>)}
+            </select>
+          </Field>
+          <Field label="From (optional)"><input type="date" value={fromDate} onChange={event => setFromDate(event.target.value)} /></Field>
+          <Field label="Note (optional)"><input value={reason} maxLength={200} onChange={event => setReason(event.target.value)} /></Field>
+          <button type="submit" className="hms-btn small primary" disabled={Boolean(busy) || !wardId}>{busy === 'assign' ? 'Assigning…' : 'Assign'}</button>
+        </form>
+      )}
+    </>
+  );
+}
+
+function ProfileModal({ member, onClose, onEditSchedule, canEditSchedule, accountRow, onAccountChanged, onIssued, showWards, canManageWards }) {
   const isDoctor = member.type === 'DOCTOR';
   const schedules = [...(member.doctor?.schedules || [])].sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.startTime.localeCompare(b.startTime));
 
@@ -260,6 +368,8 @@ function ProfileModal({ member, onClose, onEditSchedule, canEditSchedule, accoun
       )}
 
       <AccountPanel row={accountRow} onChanged={onAccountChanged} onIssued={onIssued} />
+
+      {member.type === 'NURSE' && showWards && <WardAssignments nurse={member} canManage={canManageWards} />}
     </Modal>
   );
 }
@@ -484,6 +594,8 @@ export default function Staff({ type }) {
           accountRow={showAccounts ? accountRows[selected.id] : undefined}
           onAccountChanged={accountsList.reload}
           onIssued={setIssued}
+          showWards={can('staff:read')}
+          canManageWards={isStaffAdmin && can('staff:reassign_duties')}
         />
       )}
       {schedule && <ScheduleModal doctor={schedule} onClose={() => setSchedule(null)} onSaved={() => { setSchedule(null); setSelected(null); list.reload(); }} />}

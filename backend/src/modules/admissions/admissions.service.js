@@ -1,7 +1,7 @@
 const prisma = require('../../config/database');
 const { HttpError } = require('../../utils/http-error');
 const { newNumber } = require('../../utils/numbers');
-const { patientScopeFilter } = require('../../utils/scope');
+const { patientScopeFilter, nurseAdmissionWhere } = require('../../utils/scope');
 
 const TX_OPTIONS = { timeout: 20000, maxWait: 10000 };
 const OPEN_STATUSES = ['ADMITTED', 'UNDER_TREATMENT'];
@@ -23,6 +23,10 @@ function scopeWhere(user, scope) {
     if (scope === 'ALL') return {};
 
     if (scope === 'ASSIGNED') {
+        // A nurse sees only open admissions in the wards they are assigned to today
+        // (not the patient's earlier stays elsewhere).
+        if (user.role === 'NURSE') return nurseAdmissionWhere(user);
+
         const byPatient = { patient: patientScopeFilter(user, 'ASSIGNED') };
 
         return user.employeeId && user.role === 'DOCTOR'
@@ -426,19 +430,23 @@ async function discharge(id, user, scope, data) {
 }
 
 async function listDischarges({ search, page, limit }, user, scope) {
+    // The search is combined with the scope using AND. (Spreading both into one object let a
+    // search term replace a doctor's own OR scope clause and show other patients' summaries.)
     const where = {
         admission: {
-            ...scopeWhere(user, scope),
-            ...(search
-                ? {
-                    OR: [
-                        { admissionNumber: { contains: search, mode: 'insensitive' } },
-                        { patient: { uhid: { contains: search, mode: 'insensitive' } } },
-                        { patient: { firstName: { contains: search, mode: 'insensitive' } } },
-                        { patient: { lastName: { contains: search, mode: 'insensitive' } } }
-                    ]
-                }
-                : {})
+            AND: [
+                scopeWhere(user, scope),
+                ...(search
+                    ? [{
+                        OR: [
+                            { admissionNumber: { contains: search, mode: 'insensitive' } },
+                            { patient: { uhid: { contains: search, mode: 'insensitive' } } },
+                            { patient: { firstName: { contains: search, mode: 'insensitive' } } },
+                            { patient: { lastName: { contains: search, mode: 'insensitive' } } }
+                        ]
+                    }]
+                    : [])
+            ]
         }
     };
 

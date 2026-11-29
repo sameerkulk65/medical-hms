@@ -32,7 +32,11 @@ test('invalid HOSPITAL_TIMEZONE falls back to UTC', () => {
 test('scope helpers', () => {
     const { patientScopeFilter, canAccessAppointment } = freshRequire('../src/utils/scope');
     assert.deepEqual(patientScopeFilter({ role: 'X' }, 'ALL'), {});
-    assert.deepEqual(patientScopeFilter({ role: 'NURSE', employeeId: 'e' }, 'ASSIGNED'), { id: { in: [] } });
+    // a nurse's patients are those admitted to a ward the nurse is assigned to (tested in scope.test.js)
+    assert.ok(patientScopeFilter({ role: 'NURSE', employeeId: 'e' }, 'ASSIGNED').admissions);
+    assert.deepEqual(patientScopeFilter({ role: 'NURSE', employeeId: null }, 'ASSIGNED'), { id: { in: [] } });
+    assert.deepEqual(patientScopeFilter({ role: 'PHARMACIST', employeeId: 'e' }, 'ASSIGNED'), { id: { in: [] } });
+    assert.deepEqual(patientScopeFilter({ role: 'LAB_TECHNICIAN', employeeId: 'e' }, 'ASSIGNED'), { id: { in: [] } });
     assert.deepEqual(patientScopeFilter({ role: 'DOCTOR', employeeId: 'e' }, 'OWN'), { id: { in: [] } });
     assert.equal(canAccessAppointment({ employeeId: 'a' }, 'ASSIGNED', { doctorId: 'a' }), true);
     assert.equal(canAccessAppointment({ employeeId: 'a' }, 'ASSIGNED', { doctorId: 'b' }), false);

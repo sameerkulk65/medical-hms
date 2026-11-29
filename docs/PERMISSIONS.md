@@ -97,7 +97,7 @@ Super Admin holds every permission. Two are Super Admin only: `settings:system` 
 | Role | A patient is "assigned" when… |
 |---|---|
 | Doctor | they are the patient's current doctor (open row in `patient_doctor_assignments`), have an appointment with them, or are the admitting doctor of an open admission |
-| Nurse | the patient is in a ward where the nurse has a current ward assignment or a shift today |
+| Nurse | the patient is currently admitted (admitted or under treatment, with an open bed) in a ward where the nurse has a current ward assignment. Outpatients, discharged patients and patients in other wards are not visible. Shifts are not used yet |
 | Pharmacist | the patient has a prescription not yet fully dispensed |
 | Lab Technician | the patient has a lab order assigned to them or waiting in the lab |
 

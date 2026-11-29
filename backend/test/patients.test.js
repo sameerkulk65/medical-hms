@@ -112,10 +112,21 @@ test('doctor ASSIGNED scope filters to the doctor\'s own patients', async () => 
     } finally { await server.close(); }
 });
 
-test('nurse ASSIGNED scope fails closed (no patients)', async () => {
+test('nurse ASSIGNED scope is limited to patients admitted to the current wards of the nurse', async () => {
     const { calls, server } = await setup([nurse]);
     try {
         await api(server, tokenFor(nurse.id))('/api/patients');
+        const text = JSON.stringify(calls.findMany[0].where.AND);
+        assert.ok(text.includes('"admissions"') && text.includes('"nurses"') && text.includes(nurse.employeeId), text);
+        assert.ok(!text.includes('"in":[]'), 'not the match-nothing filter now that the rule exists');
+    } finally { await server.close(); }
+});
+
+test('a nurse account without an employee record sees no patients', async () => {
+    const orphan = { ...nurse, employeeId: null, employee: null };
+    const { calls, server } = await setup([orphan]);
+    try {
+        await api(server, tokenFor(orphan.id))('/api/patients');
         assert.deepEqual(calls.findMany[0].where.AND, [{ id: { in: [] } }]);
     } finally { await server.close(); }
 });

@@ -58,4 +58,13 @@ function dayRangeInTimeZone(now = new Date(), timeZone = getHospitalTimeZone()) 
     };
 }
 
-module.exports = { getHospitalTimeZone, dayRangeInTimeZone };
+// The hospital-local calendar date of `now`, as a UTC-midnight Date: the form
+// Prisma uses for @db.Date columns, so comparisons are by date and never shift
+// with the server's own time zone.
+function hospitalToday(now = new Date(), timeZone = getHospitalTimeZone()) {
+    const text = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+
+    return new Date(`${text}T00:00:00.000Z`);
+}
+
+module.exports = { getHospitalTimeZone, dayRangeInTimeZone, hospitalToday };

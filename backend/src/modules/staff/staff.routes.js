@@ -5,6 +5,7 @@ const { z } = require('zod');
 const staffController = require('./staff.controller');
 const staffDirectory = require('./staff.directory');
 const accounts = require('./staff.accounts');
+const wardAssignments = require('./staff.wardAssignments');
 const { validateUuidParam } = require('../../middleware/validate.middleware');
 const { recordAudit } = require('../../utils/audit');
 const { parse, pageMeta } = require('../../utils/parse');
@@ -26,6 +27,7 @@ const router = express.Router();
 // A malformed id is refused before it reaches the database.
 router.param('id', validateUuidParam);
 router.param('employeeId', validateUuidParam);
+router.param('assignmentId', validateUuidParam);
 
 // Authentication and password verification
 router.use(authenticate);
@@ -171,6 +173,44 @@ router.post('/accounts/:id/revoke-sessions', ...manage, async (req, res) => {
     const count = await accounts.revokeSessions(req, req.params.id);
 
     res.json({ success: true, message: count === 0 ? 'There were no signed-in sessions.' : `Ended ${count} session${count === 1 ? '' : 's'}.`, count });
+});
+
+// ---- Nurse ward assignments --------------------------------------------------
+// A nurse sees the patients admitted to the wards they are assigned to today, so
+// these rows decide a nurse's patient access. Reading needs staff:read (HR
+// Manager can look). Changing needs staff:reassign_duties and a Super Admin or
+// Hospital Admin role. Ending an assignment keeps it as history.
+
+const wardAssignmentWrite = [
+    requirePermission('staff:reassign_duties'),
+    requireStaffAdministrator,
+    preventReadOnlyWrites,
+    requireTrustedOrigin,
+    accountWriteLimiter
+];
+
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use the format YYYY-MM-DD').refine(value => !Number.isNaN(Date.parse(`${value}T00:00:00Z`)), 'Invalid date');
+
+router.get('/wards', requirePermission('staff:read'), async (req, res) => {
+    res.json({ success: true, data: await wardAssignments.listWards() });
+});
+
+router.get('/nurses/:id/wards', requirePermission('staff:read'), async (req, res) => {
+    res.json({ success: true, data: await wardAssignments.listForNurse(req.params.id) });
+});
+
+router.post('/nurses/:id/wards', ...wardAssignmentWrite, async (req, res) => {
+    const body = parse(z.object({
+        wardId: z.string().uuid(),
+        fromDate: day.optional(),
+        reason: z.string().trim().max(200).optional()
+    }).strict(), req.body);
+
+    res.status(201).json({ success: true, message: 'Nurse assigned to the ward.', data: await wardAssignments.assign(req, req.params.id, body) });
+});
+
+router.post('/nurses/:id/wards/:assignmentId/end', ...wardAssignmentWrite, async (req, res) => {
+    res.json({ success: true, message: 'Assignment ended. It is kept as history.', data: await wardAssignments.end(req, req.params.id, req.params.assignmentId) });
 });
 
 module.exports = router;

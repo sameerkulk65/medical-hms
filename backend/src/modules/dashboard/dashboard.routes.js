@@ -5,6 +5,7 @@ const prisma = require('../../config/database');
 const { authenticate } = require('../../middleware/auth.middleware');
 const { requirePasswordChangeCompleted } = require('../../middleware/password-change.middleware');
 const { dayRangeInTimeZone } = require('../../utils/time');
+const { patientScopeFilter } = require('../../utils/scope');
 
 function scopeOf(user, key) {
     const entry = user.permissions.find(item => item.key === key);
@@ -38,7 +39,14 @@ router.get(
             const { start, end } = dayRangeInTimeZone();
 
             // Patient names are only listed to roles allowed to see every patient.
-            const canListPatients = scopeOf(req.user, 'patients:read') === 'ALL';
+            const patientScope = scopeOf(req.user, 'patients:read');
+            const canListPatients = patientScope === 'ALL';
+
+            // Under an ASSIGNED scope the patient total counts only the caller's own
+            // patients (a doctor's, or the patients in a nurse's wards).
+            const patientCountWhere = patientScope === 'ASSIGNED'
+                ? { archivedAt: null, ...patientScopeFilter(req.user, 'ASSIGNED') }
+                : { archivedAt: null };
 
             // Appointments counted: everything except cancelled or moved ones,
             // limited to the caller's own calendar under an ASSIGNED scope.
@@ -69,7 +77,7 @@ router.get(
                 recentPatients
             ] = await Promise.all([
                 prisma.patient.count({
-                    where: { archivedAt: null }
+                    where: patientCountWhere
                 }),
 
                 prisma.employee.count({
