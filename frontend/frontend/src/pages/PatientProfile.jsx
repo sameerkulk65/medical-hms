@@ -4,6 +4,8 @@ import { useAuth } from '../auth/AuthContext';
 import { useAsync, formatDate, formatDateTime, fullName, titleCase } from '../hooks';
 import { Badge, EmptyState, ErrorBanner, PageHeader, Panel, Spinner, Tabs, useFeedback } from '../components/ui';
 import { PatientFormModal, bloodLabel } from './Patients';
+import { PrescriptionSheet, RegistrationSheet } from '../components/RecordSheets';
+import ClinicalPanel from '../components/ClinicalPanel';
 import { AppointmentFormModal, AppointmentTable } from './Appointments';
 import { LabOrderModal, LabOrderDetail, LabOrdersTable } from './Laboratory';
 import { PrescriptionModal } from './Pharmacy';
@@ -43,6 +45,8 @@ export default function PatientProfile({ patientId, navigate }) {
   const [openLab, setOpenLab] = useState(null);
   const [openInvoice, setOpenInvoice] = useState(null);
   const [openAdmission, setOpenAdmission] = useState(null);
+  const [printRx, setPrintRx] = useState(null);
+  const [printRegistration, setPrintRegistration] = useState(false);
 
   const patientState = useAsync(() => api(`/patients/${patientId}`).then(res => res.patient), [patientId]);
   const patient = patientState.data;
@@ -50,6 +54,7 @@ export default function PatientProfile({ patientId, navigate }) {
 
   const tabs = [
     { value: 'overview', label: 'Overview' },
+    ...(can('reports:read') ? [{ value: 'clinical', label: 'Clinical record' }] : []),
     ...(can('appointments:read') ? [{ value: 'appointments', label: 'Appointments' }] : []),
     ...(can('lab:read') ? [{ value: 'lab', label: 'Lab tests' }] : []),
     ...(can('prescriptions:read') ? [{ value: 'prescriptions', label: 'Prescriptions' }] : []),
@@ -93,6 +98,7 @@ export default function PatientProfile({ patientId, navigate }) {
         actions={(
           <>
             <button type="button" className="hms-btn ghost" onClick={() => navigate('patients')}>← Patients</button>
+            <button type="button" className="hms-btn ghost" onClick={() => setPrintRegistration(true)}>Print registration form</button>
             {can('appointments:book') && <button type="button" className="hms-btn ghost" onClick={() => setDialog('appointment')}>Book appointment</button>}
             {can('lab:order') && <button type="button" className="hms-btn ghost" onClick={() => setDialog('lab')}>Order lab test</button>}
             {can('prescriptions:write') && <button type="button" className="hms-btn ghost" onClick={() => setDialog('prescription')}>New prescription</button>}
@@ -129,6 +135,8 @@ export default function PatientProfile({ patientId, navigate }) {
         </div>
       )}
 
+      {tab === 'clinical' && <ClinicalPanel patientId={patientId} />}
+
       {tab === 'appointments' && (
         <Panel title="Appointment history" flush>
           <TabData key={version} loader={() => api('/appointments', { params: { patientId, limit: 50 } }).then(res => res.data)} deps={[patientId, version]} empty="No appointments for this patient">
@@ -151,12 +159,13 @@ export default function PatientProfile({ patientId, navigate }) {
             {rows => (
               <div className="hms-table-wrap">
                 <table className="hms-table">
-                  <thead><tr><th>Number</th><th>Issued</th><th>Doctor</th><th>Medicines</th><th>Status</th></tr></thead>
+                  <thead><tr><th>Number</th><th>Issued</th><th>Doctor</th><th>Medicines</th><th>Status</th><th /></tr></thead>
                   <tbody>
                     {rows.map(item => (
                       <tr key={item.id}>
                         <td>{item.prescriptionNumber}</td><td>{formatDateTime(item.issuedAt)}</td><td>{item.doctorName}</td>
                         <td>{item.items.map(row => `${row.medicine.name} × ${row.quantity}`).join(', ')}</td><td><Badge value={item.status} /></td>
+                        <td><button type="button" className="hms-btn small ghost" onClick={() => setPrintRx(item)}>Print</button></td>
                       </tr>
                     ))}
                   </tbody>
@@ -177,7 +186,7 @@ export default function PatientProfile({ patientId, navigate }) {
 
       {tab === 'documents' && (
         <Panel title="Patient documents" subtitle="Scanned documents and photographs, stored privately">
-          <DocumentsPanel patientId={patientId} />
+          <DocumentsPanel patientId={patientId} onOpenTab={setTab} />
         </Panel>
       )}
 
@@ -204,6 +213,8 @@ export default function PatientProfile({ patientId, navigate }) {
         </Panel>
       )}
 
+      {printRx && <PrescriptionSheet prescription={printRx} onClose={() => setPrintRx(null)} />}
+      {printRegistration && <RegistrationSheet patient={patient} onClose={() => setPrintRegistration(false)} />}
       {dialog === 'admit' && <AdmitModal patient={patient} onClose={() => setDialog(null)} onSaved={admission => { bump(); setTab('admissions'); setOpenAdmission(admission.id); }} />}
       {dialog === 'policy' && <PolicyModal patient={patient} onClose={() => setDialog(null)} onSaved={() => { bump(); setTab('insurance'); }} />}
       {openAdmission && <AdmissionDetail admissionId={openAdmission} onClose={() => { setOpenAdmission(null); setVersion(value => value + 1); }} onChanged={() => setVersion(value => value + 1)} />}

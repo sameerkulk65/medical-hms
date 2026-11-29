@@ -13,6 +13,18 @@ function scopeOf(user, key) {
     return entry ? entry.scope : null;
 }
 
+// Hospital name, address and phone for the header of printed records. Not secret;
+// any signed-in user may read it.
+router.get('/hospital', authenticate, requirePasswordChangeCompleted, async (req, res, next) => {
+    try {
+        const settings = await prisma.hospitalSettings.findFirst({ select: { name: true, address: true, phone: true } }).catch(() => null);
+
+        res.json({ success: true, data: settings || { name: 'Medicare Hospital', address: null, phone: null } });
+    } catch (error) {
+        next(error);
+    }
+});
+
 router.get(
     '/',
     authenticate,

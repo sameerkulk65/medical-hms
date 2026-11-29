@@ -39,6 +39,7 @@ const documentRoutes = require('./modules/documents/documents.routes');
 const admissionRoutes = require('./modules/admissions/admissions.routes');
 const insuranceRoutes = require('./modules/insurance/insurance.routes');
 const auditRoutes = require('./modules/audit/audit.routes');
+const emrRoutes = require('./modules/emr/emr.routes');
 
 const app = express();
 
@@ -99,7 +100,7 @@ app.use('/api', rateLimit({
 
 // Health check. `modules` lists the route groups this running process has mounted,
 // so a backend that was started before a module existed is easy to spot.
-const MODULES = ['auth', 'patients', 'dashboard', 'staff', 'appointments', 'pharmacy', 'lab', 'billing', 'documents', 'admissions', 'insurance', 'audit'];
+const MODULES = ['auth', 'patients', 'dashboard', 'staff', 'appointments', 'pharmacy', 'lab', 'billing', 'documents', 'admissions', 'insurance', 'audit', 'emr'];
 const startedAt = new Date().toISOString();
 
 // The configuration part of the answer holds no secrets: booleans, the cookie
@@ -158,6 +159,7 @@ app.use('/api/documents', documentRoutes);
 app.use('/api/admissions', admissionRoutes);
 app.use('/api/insurance', insuranceRoutes);
 app.use('/api/audit', auditRoutes);
+app.use('/api/emr', emrRoutes);
 
 // Unknown API routes
 app.use('/api', notFoundHandler);

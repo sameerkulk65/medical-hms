@@ -29,7 +29,7 @@ const BLOCKED_EXTENSIONS = new Set([
 // read or upload each. Insurance files are limited to insurance staff; the
 // general clinical categories follow the reports permissions.
 const CATEGORY_RULES = {
-    PATIENT_ID: { label: 'Patient identification', read: ['reports:read', 'admissions:read'], upload: ['reports:upload', 'admissions:create'] },
+    PATIENT_ID: { label: 'Patient registration / identification', read: ['reports:read', 'admissions:read'], upload: ['reports:upload', 'admissions:create'] },
     ADMISSION_FORM: { label: 'Admission form', read: ['reports:read', 'admissions:read'], upload: ['admissions:create', 'reports:upload'] },
     ADMISSION_CARD: { label: 'Admission card', read: ['reports:read', 'admissions:read'], upload: ['admissions:create', 'reports:upload'] },
     DISCHARGE_SUMMARY: { label: 'Discharge summary', read: ['reports:read', 'discharge:read'], upload: ['discharge:write', 'reports:upload'] },
@@ -37,7 +37,7 @@ const CATEGORY_RULES = {
     MEDICAL_REPORT: { label: 'Medical report', read: ['reports:read'], upload: ['reports:upload'] },
     LAB_DOCUMENT: { label: 'Laboratory report', read: ['reports:read', 'lab:read'], upload: ['lab:process', 'reports:upload'] },
     PRESCRIPTION: { label: 'Prescription', read: ['reports:read', 'prescriptions:read'], upload: ['reports:upload', 'prescriptions:write'] },
-    SCANNED_RECORD: { label: 'Scanned medical record', read: ['reports:read'], upload: ['reports:upload'] },
+    SCANNED_RECORD: { label: 'Previous medical record (scanned)', read: ['reports:read'], upload: ['reports:upload'] },
     INSURANCE_DOCUMENT: { label: 'Insurance document', read: ['insurance:read'], upload: ['insurance:manage'] },
     INSURANCE_APPROVAL: { label: 'Insurance approval letter', read: ['insurance:read'], upload: ['insurance:manage'] },
     INSURANCE_CLAIM: { label: 'Insurance claim document', read: ['insurance:read'], upload: ['insurance:manage'] },
@@ -242,7 +242,54 @@ async function ensureLinks(patientId, { admissionId, patientInsuranceId, preAuth
     if (claimId && !(await prisma.insuranceClaim.findFirst({ where: { id: claimId, patientInsurance: { patientId } }, select: { id: true } }))) throw wrong();
 }
 
-async function listForPatient(user, patientId, { category, search, status, page, limit, admissionId, claimId, patientInsuranceId, preAuthorizationId }) {
+// The ten kinds of record a patient file is organised by. A kind may span several
+// categories. Billing receipts are not an uploadable category yet (that needs a
+// new database value); they are printed from the patient's invoices instead.
+const RECORD_TYPES = [
+    { key: 'registration', label: 'Registration forms', categories: ['PATIENT_ID'] },
+    { key: 'admission', label: 'Admission forms', categories: ['ADMISSION_FORM', 'ADMISSION_CARD'] },
+    { key: 'discharge', label: 'Discharge summaries', categories: ['DISCHARGE_SUMMARY', 'DISCHARGE_CARD'] },
+    { key: 'prescription', label: 'Doctor prescriptions', categories: ['PRESCRIPTION'] },
+    { key: 'lab', label: 'Laboratory reports', categories: ['LAB_DOCUMENT'] },
+    { key: 'medical', label: 'Medical reports', categories: ['MEDICAL_REPORT'] },
+    { key: 'consent', label: 'Consent forms', categories: ['CONSENT_FORM'] },
+    { key: 'insurance', label: 'Insurance documents', categories: ['INSURANCE_DOCUMENT', 'INSURANCE_APPROVAL', 'INSURANCE_CLAIM'] },
+    { key: 'previous', label: 'Previous medical records', categories: ['SCANNED_RECORD'] },
+    { key: 'other', label: 'Other documents', categories: ['OTHER'] }
+];
+
+// Counts of available documents per record type, limited to what the caller may see.
+async function summaryForPatient(user, patientId) {
+    const readable = await accessibleCategories(user, 'read', patientId);
+
+    if (readable.length === 0) {
+        throw new HttpError(403, "You do not have permission to view this patient's documents.");
+    }
+
+    const patient = await prisma.patient.findUnique({ where: { id: patientId }, select: { id: true } });
+
+    if (!patient) throw new HttpError(404, 'Patient not found.');
+
+    const uploadable = await accessibleCategories(user, 'upload', patientId);
+    const counts = Object.fromEntries(await Promise.all(readable.map(async category => [
+        category,
+        await prisma.patientDocument.count({ where: { patientId, document: { category, status: 'AVAILABLE' } } })
+    ])));
+
+    const types = RECORD_TYPES
+        .map(type => ({
+            key: type.key,
+            label: type.label,
+            categories: type.categories.filter(category => readable.includes(category)),
+            uploadCategories: type.categories.filter(category => uploadable.includes(category))
+        }))
+        .filter(type => type.categories.length > 0)
+        .map(type => ({ ...type, count: type.categories.reduce((sum, category) => sum + counts[category], 0) }));
+
+    return { types, total: types.reduce((sum, type) => sum + type.count, 0) };
+}
+
+async function listForPatient(user, patientId, { category, categories, search, status, page, limit, admissionId, claimId, patientInsuranceId, preAuthorizationId }) {
     // Permission first: a caller with no access learns nothing about whether the patient exists.
     const allowed = await accessibleCategories(user, 'read', patientId);
 
@@ -258,6 +305,14 @@ async function listForPatient(user, patientId, { category, search, status, page,
         throw new HttpError(403, 'You do not have permission to view documents in this category.');
     }
 
+    // A group of categories (one record type): only those the caller may read are used.
+    const requested = categories ? categories.filter(item => CATEGORIES.includes(item)) : null;
+    const visible = requested ? requested.filter(item => allowed.includes(item)) : null;
+
+    if (requested && requested.length > 0 && visible.length === 0) {
+        throw new HttpError(403, 'You do not have permission to view documents in this category.');
+    }
+
     const canSeeRemoved = status === 'REMOVED' && findGrant(user, 'OTHER', 'read') && user.permissions.some(item => item.key === 'patients:archive' && item.scope === 'ALL');
     const where = {
         patientId,
@@ -266,7 +321,7 @@ async function listForPatient(user, patientId, { category, search, status, page,
         ...(patientInsuranceId ? { patientInsuranceId } : {}),
         ...(preAuthorizationId ? { preAuthorizationId } : {}),
         document: {
-            category: category ? category : { in: allowed },
+            category: category ? category : { in: visible && visible.length ? visible : allowed },
             status: canSeeRemoved ? 'REMOVED' : 'AVAILABLE'
         },
         ...(search
@@ -459,6 +514,8 @@ module.exports = {
     detectType,
     findGrant,
     canAccess,
+    RECORD_TYPES,
+    summaryForPatient,
     listForPatient,
     upload,
     getDetail,

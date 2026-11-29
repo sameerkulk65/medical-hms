@@ -90,6 +90,9 @@ async function listMedicines({ search, status, includeInactive, page, limit }) {
 
     if (status === 'LOW') items = items.filter(item => item.stockStatus !== 'OK');
     if (status === 'OUT') items = items.filter(item => item.stockStatus === 'OUT');
+    // Expiry alerts: batches that expire within the warning window, or already have.
+    if (status === 'NEAR_EXPIRY') items = items.filter(item => item.nearExpiryQuantity > 0);
+    if (status === 'EXPIRED') items = items.filter(item => item.expiredQuantity > 0);
 
     const total = items.length;
 
@@ -255,6 +258,8 @@ function presentPrescription(row) {
         notes: row.notes,
         issuedAt: row.issuedAt,
         doctorName: row.doctorName,
+        doctorRegNo: row.doctorRegNo,
+        followUpDate: row.followUpDate,
         patient: row.patient,
         items: row.items.map(item => {
             const dispensed = item.saleItems.reduce((sum, sale) => sum + sale.quantity, 0);

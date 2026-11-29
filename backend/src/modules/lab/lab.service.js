@@ -6,7 +6,7 @@ const { patientScopeFilter } = require('../../utils/scope');
 const TX_OPTIONS = { timeout: 20000, maxWait: 10000 };
 
 const orderInclude = {
-    patient: { select: { id: true, uhid: true, firstName: true, lastName: true } },
+    patient: { select: { id: true, uhid: true, firstName: true, lastName: true, gender: true, dateOfBirth: true } },
     orderedBy: { include: { employee: { select: { firstName: true, lastName: true } } } },
     items: {
         include: {

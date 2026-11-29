@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext';
 import { useAsync, useDebounced, formatDate, formatDateTime, formatMoney, fullName, titleCase } from '../hooks';
 import { Badge, EmptyState, ErrorBanner, Field, Modal, PageHeader, Pagination, Panel, SearchBox, Spinner, StatCard, Tabs, useFeedback } from '../components/ui';
 import PatientPicker from '../components/PatientPicker';
+import { PrescriptionSheet } from '../components/RecordSheets';
 
 const FORMS = ['TABLET', 'CAPSULE', 'SYRUP', 'INJECTION', 'OINTMENT', 'DROPS', 'INHALER', 'IV_FLUID', 'OTHER'];
 const RX_STATUS = ['ISSUED', 'PARTIALLY_DISPENSED', 'DISPENSED', 'CANCELLED'];
@@ -209,6 +210,8 @@ function MedicinesTab() {
               <option value="">All stock levels</option>
               <option value="LOW">Low or out of stock</option>
               <option value="OUT">Out of stock only</option>
+              <option value="NEAR_EXPIRY">Expiring within 60 days</option>
+              <option value="EXPIRED">Has expired stock</option>
             </select>
             {manage && <button type="button" className="hms-btn primary" onClick={() => setDialog({ kind: 'medicine' })}>+ Add medicine</button>}
           </div>
@@ -348,6 +351,7 @@ function PrescriptionDetail({ prescription, onClose, onChanged }) {
   const { toast, confirm } = useFeedback();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [printing, setPrinting] = useState(false);
   const open = ['ISSUED', 'PARTIALLY_DISPENSED'].includes(prescription.status);
 
   async function dispense(allowPartial) {
@@ -411,6 +415,7 @@ function PrescriptionDetail({ prescription, onClose, onChanged }) {
       {prescription.notes && <p className="hms-muted">Notes: {prescription.notes}</p>}
 
       <div className="hms-modal-actions">
+        <button type="button" className="hms-btn ghost" onClick={() => setPrinting(true)}>Print prescription</button>
         {can('prescriptions:write') && prescription.status === 'ISSUED' && <button type="button" className="hms-btn danger-ghost" onClick={cancel}>Cancel prescription</button>}
         {can('pharmacy:dispense') && open && (
           <>
@@ -419,6 +424,7 @@ function PrescriptionDetail({ prescription, onClose, onChanged }) {
           </>
         )}
       </div>
+      {printing && <PrescriptionSheet prescription={prescription} onClose={() => setPrinting(false)} />}
     </Modal>
   );
 }

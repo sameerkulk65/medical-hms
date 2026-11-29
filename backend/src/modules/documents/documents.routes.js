@@ -27,9 +27,18 @@ router.get('/categories', (req, res) => {
     res.json({ success: true, data: service.listCategories(), maxBytes: service.MAX_BYTES, accepted: ['PDF', 'JPG', 'JPEG', 'PNG'] });
 });
 
+// Counts per record type (registration forms, prescriptions, lab reports...) for the checklist.
+router.get('/patient/:patientId/summary', async (req, res) => {
+    const data = await service.summaryForPatient(req.user, req.params.patientId);
+
+    audit(req, 'DOCUMENT_SUMMARY', req.params.patientId, 'Patient document checklist viewed');
+    res.json({ success: true, data });
+});
+
 router.get('/patient/:patientId', async (req, res) => {
     const query = parse(paging.extend({
         category: z.enum(service.CATEGORIES).optional(),
+        categories: z.string().trim().max(400).optional().transform(value => (value ? value.split(',').map(item => item.trim()).filter(Boolean) : undefined)),
         search: z.string().trim().max(100).optional(),
         status: z.enum(['AVAILABLE', 'REMOVED']).optional(),
         admissionId: z.string().uuid().optional(),

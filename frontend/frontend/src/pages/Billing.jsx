@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext';
 import { useAsync, useDebounced, formatDate, formatDateTime, formatMoney, fullName, titleCase } from '../hooks';
 import { Badge, EmptyState, ErrorBanner, Field, Modal, PageHeader, Pagination, Panel, SearchBox, Spinner, StatCard, useFeedback } from '../components/ui';
 import PatientPicker from '../components/PatientPicker';
+import { InvoiceSheet, ReceiptSheet } from '../components/RecordSheets';
 
 const CATEGORIES = ['CONSULTATION', 'LABORATORY', 'MEDICINE', 'ROOM', 'PROCEDURE', 'EMERGENCY', 'AMBULANCE', 'OTHER'];
 const METHODS = ['CASH', 'CARD', 'UPI', 'BANK_TRANSFER', 'CHEQUE', 'INSURANCE'];
@@ -164,6 +165,7 @@ export function InvoiceDetail({ invoiceId, onClose, onChanged }) {
   const [reference, setReference] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [sheet, setSheet] = useState(null); // { kind: 'invoice' } or { kind: 'receipt', payment }
 
   useEffect(() => {
     if (invoice) setAmount(String(invoice.balance));
@@ -247,10 +249,10 @@ export function InvoiceDetail({ invoiceId, onClose, onChanged }) {
           {invoice.payments.length === 0 ? <p className="hms-muted">No payments recorded.</p> : (
             <div className="hms-table-wrap">
               <table className="hms-table">
-                <thead><tr><th>Receipt</th><th>Date</th><th>Method</th><th>Reference</th><th className="num">Amount</th></tr></thead>
+                <thead><tr><th>Receipt</th><th>Date</th><th>Method</th><th>Reference</th><th className="num">Amount</th><th /></tr></thead>
                 <tbody>
                   {invoice.payments.map(payment => (
-                    <tr key={payment.id}><td>{payment.receiptNumber}</td><td>{formatDateTime(payment.paidAt)}</td><td>{titleCase(payment.method)}</td><td>{payment.reference || '—'}</td><td className="num">{formatMoney(payment.amount)}</td></tr>
+                    <tr key={payment.id}><td>{payment.receiptNumber}</td><td>{formatDateTime(payment.paidAt)}</td><td>{titleCase(payment.method)}</td><td>{payment.reference || '—'}</td><td className="num">{formatMoney(payment.amount)}</td><td><button type="button" className="hms-btn small ghost" onClick={() => setSheet({ kind: 'receipt', payment })}>Print receipt</button></td></tr>
                   ))}
                 </tbody>
               </table>
@@ -270,11 +272,14 @@ export function InvoiceDetail({ invoiceId, onClose, onChanged }) {
             </form>
           )}
 
-          {can('billing:refund_approve') && invoice.status !== 'CANCELLED' && invoice.payments.length === 0 && (
-            <div className="hms-modal-actions"><button type="button" className="hms-btn danger-ghost" onClick={cancel}>Cancel invoice</button></div>
-          )}
+          <div className="hms-modal-actions">
+            <button type="button" className="hms-btn ghost" onClick={() => setSheet({ kind: 'invoice' })}>Print invoice</button>
+            {can('billing:refund_approve') && invoice.status !== 'CANCELLED' && invoice.payments.length === 0 && <button type="button" className="hms-btn danger-ghost" onClick={cancel}>Cancel invoice</button>}
+          </div>
         </>
       )}
+      {sheet?.kind === 'invoice' && <InvoiceSheet invoice={invoice} onClose={() => setSheet(null)} />}
+      {sheet?.kind === 'receipt' && <ReceiptSheet invoice={invoice} payment={sheet.payment} onClose={() => setSheet(null)} />}
     </Modal>
   );
 }

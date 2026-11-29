@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext';
 import { useAsync, useDebounced, formatDateTime, formatMoney, fullName, titleCase } from '../hooks';
 import { Badge, EmptyState, ErrorBanner, Field, Modal, PageHeader, Pagination, Panel, SearchBox, Spinner, StatCard, Tabs, useFeedback } from '../components/ui';
 import PatientPicker from '../components/PatientPicker';
+import { LabReportSheet } from '../components/RecordSheets';
 
 const STATUSES = ['ORDERED', 'SAMPLE_COLLECTED', 'IN_PROCESSING', 'COMPLETED', 'CANCELLED'];
 const PRIORITIES = ['ROUTINE', 'URGENT', 'STAT'];
@@ -127,6 +128,7 @@ function OrderDetail({ order: initial, onClose, onChanged }) {
   const { toast, confirm } = useFeedback();
   const [order, setOrder] = useState(initial);
   const [busy, setBusy] = useState(false);
+  const [printing, setPrinting] = useState(false);
 
   async function run(action) {
     setBusy(true);
@@ -193,6 +195,7 @@ function OrderDetail({ order: initial, onClose, onChanged }) {
       ))}
 
       <div className="hms-modal-actions">
+        {order.items.some(item => item.result) && <button type="button" className="hms-btn ghost" onClick={() => setPrinting(true)}>Print report</button>}
         {can('lab:order') && ['ORDERED', 'SAMPLE_COLLECTED'].includes(order.status) && !order.items.some(item => item.result) && (
           <button type="button" className="hms-btn danger-ghost" disabled={busy} onClick={cancel}>Cancel order</button>
         )}
@@ -200,6 +203,7 @@ function OrderDetail({ order: initial, onClose, onChanged }) {
           <button type="button" className="hms-btn primary" disabled={busy} onClick={() => run(() => api(`/lab/orders/${order.id}/collect-sample`, { method: 'POST', body: {} }))}>Mark sample collected</button>
         )}
       </div>
+      {printing && <LabReportSheet order={order} onClose={() => setPrinting(false)} />}
     </Modal>
   );
 }

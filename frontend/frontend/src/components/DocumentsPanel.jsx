@@ -132,7 +132,59 @@ function RemoveModal({ doc, onClose, onDone }) {
 // Documents of one patient, or of one admission / claim / policy / pre-authorization
 // when the matching id is given. Upload, preview, download, history and removal all
 // go through the API, which checks permission and patient access for every request.
-export default function DocumentsPanel({ patientId, admissionId, claimId, patientInsuranceId, preAuthorizationId, categories: onlyCategories, defaultCategory }) {
+// Records the system creates itself, shown beside the uploaded files of the same kind.
+const GENERATED = {
+  prescription: { tab: 'prescriptions', label: 'Prescriptions written here', permission: 'prescriptions:read' },
+  lab: { tab: 'lab', label: 'Lab orders and results', permission: 'lab:read' },
+  discharge: { tab: 'admissions', label: 'Discharge summaries', permission: 'discharge:read' },
+  admission: { tab: 'admissions', label: 'Admissions', permission: 'admissions:read' }
+};
+
+// Organised by record type: registration forms, admission forms, discharge summaries,
+// prescriptions, lab reports, medical reports, consent forms, billing receipts,
+// insurance documents and previous records. Counts come from the server and only
+// include what this user is allowed to see.
+function RecordChecklist({ summary, group, onPick, onAdd, onOpenTab, canBilling, mayUpload }) {
+  const { can } = useAuth();
+  const types = summary.data?.types || [];
+
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <div className="hms-details" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 10 }}>
+        {types.map(type => {
+          const generated = GENERATED[type.key];
+          const selected = group === type.key;
+
+          return (
+            <div key={type.key} className="hms-panel" style={{ margin: 0, outline: selected ? '2px solid var(--primary)' : 'none' }}>
+              <div className="hms-panel-body" style={{ padding: 12 }}>
+                <button type="button" className="hms-link" style={{ fontWeight: 700, textAlign: 'left' }} aria-pressed={selected} onClick={() => onPick(selected ? '' : type.key)}>{type.label}</button>
+                <div style={{ fontSize: 22, fontWeight: 700 }}>{type.count}</div>
+                <small className="hms-muted">{type.count === 1 ? 'file' : 'files'} uploaded</small>
+                <div style={{ marginTop: 6, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {mayUpload && type.uploadCategories.length > 0 && <button type="button" className="hms-btn small ghost" onClick={() => onAdd(type)}>Add</button>}
+                  {generated && onOpenTab && can(generated.permission) && <button type="button" className="hms-btn small ghost" onClick={() => onOpenTab(generated.tab)}>{generated.label}</button>}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+
+        {canBilling && onOpenTab && (
+          <div className="hms-panel" style={{ margin: 0 }}>
+            <div className="hms-panel-body" style={{ padding: 12 }}>
+              <strong>Billing receipts</strong>
+              <div><small className="hms-muted">Printed from each invoice and payment.</small></div>
+              <div style={{ marginTop: 6 }}><button type="button" className="hms-btn small ghost" onClick={() => onOpenTab('billing')}>Open invoices</button></div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default function DocumentsPanel({ patientId, admissionId, claimId, patientInsuranceId, preAuthorizationId, categories: onlyCategories, defaultCategory, onOpenTab }) {
   const { can } = useAuth();
   const { toast } = useFeedback();
   const mayRead = READ_KEYS.some(key => can(key));
@@ -143,16 +195,27 @@ export default function DocumentsPanel({ patientId, admissionId, claimId, patien
   const allCategories = (meta.data?.data || []).filter(item => !onlyCategories || onlyCategories.includes(item.value));
 
   const [category, setCategory] = useState('');
+  const [group, setGroup] = useState(''); // a record type key from the checklist
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [dialog, setDialog] = useState(null);
+  const [version, setVersion] = useState(0); // bump after an upload or removal
   const query = useDebounced(search);
+  const uploadSection = useRef(null);
+
+  // The checklist is for the whole patient file, not for a single admission or claim.
+  const patientLevel = !admissionId && !claimId && !patientInsuranceId && !preAuthorizationId && !onlyCategories;
+  const summary = useAsync(
+    () => (mayRead && patientLevel ? api(`/documents/patient/${patientId}/summary`) : Promise.resolve({ data: { types: [] } })),
+    [patientId, patientLevel, mayRead, version]
+  );
+  const groupCategories = (summary.data?.data?.types || []).find(type => type.key === group)?.categories;
 
   const list = useAsync(
     () => (mayRead
-      ? api(`/documents/patient/${patientId}`, { params: { page, limit: 8, category, search: query, admissionId, claimId, patientInsuranceId, preAuthorizationId } })
+      ? api(`/documents/patient/${patientId}`, { params: { page, limit: 8, category, categories: groupCategories && !category ? groupCategories.join(',') : undefined, search: query, admissionId, claimId, patientInsuranceId, preAuthorizationId } })
       : Promise.resolve({ data: [], pagination: null })),
-    [patientId, page, category, query, admissionId, claimId, patientInsuranceId, preAuthorizationId]
+    [patientId, page, category, groupCategories?.join(','), query, admissionId, claimId, patientInsuranceId, preAuthorizationId, version]
   );
 
   const fileInput = useRef(null);
@@ -213,7 +276,7 @@ export default function DocumentsPanel({ patientId, admissionId, claimId, patien
       setFile(null);
       setForm(previous => ({ ...previous, title: '', description: '' }));
       setPage(1);
-      list.reload();
+      setVersion(value => value + 1);
     } catch (err) {
       setError(describeError(err));
     } finally {
@@ -238,7 +301,7 @@ export default function DocumentsPanel({ patientId, admissionId, claimId, patien
   return (
     <div>
       {mayUpload && (
-        <form onSubmit={submit} noValidate className="hms-panel" style={{ marginBottom: 16 }}>
+        <form ref={uploadSection} onSubmit={submit} noValidate className="hms-panel" style={{ marginBottom: 16 }}>
           <div className="hms-panel-body">
             <h4 style={{ margin: '0 0 12px' }}>Upload a document</h4>
             {error && <div className="hms-error" role="alert">{error}</div>}
@@ -267,6 +330,22 @@ export default function DocumentsPanel({ patientId, admissionId, claimId, patien
         </form>
       )}
 
+      {mayRead && patientLevel && summary.data?.data?.types?.length > 0 && (
+        <RecordChecklist
+          summary={{ data: summary.data.data }}
+          group={group}
+          onPick={key => { setGroup(key); setCategory(''); setPage(1); }}
+          onAdd={type => {
+            setForm(previous => ({ ...previous, category: type.uploadCategories[0] }));
+            uploadSection.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }}
+          onOpenTab={onOpenTab}
+          canBilling={can('billing:read')}
+          mayUpload={mayUpload}
+        />
+      )}
+      {summary.error && patientLevel && <ErrorBanner error={summary.error} onRetry={summary.reload} />}
+
       {mayRead && (
         <>
           <div className="hms-toolbar">
@@ -280,7 +359,7 @@ export default function DocumentsPanel({ patientId, admissionId, claimId, patien
           <ErrorBanner error={list.error} onRetry={list.reload} />
 
           {list.loading && !list.data ? <Spinner /> : rows.length === 0 && !list.error ? (
-            <EmptyState title={query || category ? 'No documents match' : 'No documents uploaded yet'} hint={mayUpload && !query && !category ? 'Use the form above to add the first one.' : undefined} />
+            <EmptyState title={query || category || group ? 'No documents match' : 'No documents uploaded yet'} hint={mayUpload && !query && !category && !group ? 'Use the form above to add the first one.' : undefined} />
           ) : (
             <div className="hms-table-wrap">
               <table className="hms-table">
@@ -315,7 +394,7 @@ export default function DocumentsPanel({ patientId, admissionId, claimId, patien
 
       {dialog?.kind === 'preview' && <PreviewModal doc={dialog.doc} onClose={() => { setDialog(null); list.reload(); }} />}
       {dialog?.kind === 'history' && <HistoryModal doc={dialog.doc} onClose={() => setDialog(null)} />}
-      {dialog?.kind === 'remove' && <RemoveModal doc={dialog.doc} onClose={() => setDialog(null)} onDone={() => { setDialog(null); list.reload(); }} />}
+      {dialog?.kind === 'remove' && <RemoveModal doc={dialog.doc} onClose={() => setDialog(null)} onDone={() => { setDialog(null); setVersion(value => value + 1); }} />}
     </div>
   );
 }

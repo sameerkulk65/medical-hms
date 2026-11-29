@@ -17,7 +17,7 @@ const prod = process.argv.includes('--prod');
 
 // Route groups the backend must report on /api/health. If a backend answers on
 // port 5000 without them, it is an older process, not the one started here.
-const REQUIRED_MODULES = ['auth', 'patients', 'dashboard', 'staff', 'appointments', 'pharmacy', 'lab', 'billing', 'documents', 'admissions', 'insurance', 'audit'];
+const REQUIRED_MODULES = ['auth', 'patients', 'dashboard', 'staff', 'appointments', 'pharmacy', 'lab', 'billing', 'documents', 'admissions', 'insurance', 'audit', 'emr'];
 
 function fail(message) {
     console.error(`\n[start] ${message}\n`);

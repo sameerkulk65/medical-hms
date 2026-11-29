@@ -26,6 +26,8 @@ export default function Dashboard({ navigate }) {
   const pharmacy = useAsync(() => (can('pharmacy:read') ? api('/pharmacy/summary').then(res => res.data) : Promise.resolve(null)), []);
   const lab = useAsync(() => (can('lab:read') ? api('/lab/summary').then(res => res.data) : Promise.resolve(null)), []);
   const billing = useAsync(() => (can('billing:read') ? api('/billing/summary').then(res => res.data) : Promise.resolve(null)), []);
+  const admissions = useAsync(() => (can('admissions:read') ? api('/admissions/summary').then(res => res.data) : Promise.resolve(null)), []);
+  const insurance = useAsync(() => (can('insurance:read') ? api('/insurance/summary').then(res => res.data) : Promise.resolve(null)), []);
 
   const stats = overview.data || {};
 
@@ -63,6 +65,23 @@ export default function Dashboard({ navigate }) {
         <StatCard label="Active Nurses" value={stats.totalNurses ?? 0} loading={overview.loading && !overview.data} />
       </div>
 
+      {(admissions.data || insurance.data) && (
+        <div className="hms-stats">
+          {admissions.data && (
+            <>
+              <StatCard label="Patients in hospital" value={admissions.data.currentlyAdmitted} hint={`${admissions.data.dischargedToday} discharged today`} />
+              <StatCard label="Bed occupancy" value={`${admissions.data.occupancyPercent}%`} tone={admissions.data.occupancyPercent >= 90 ? 'warning' : 'success'} hint={`${admissions.data.availableBeds} of ${admissions.data.totalBeds} beds available`} />
+            </>
+          )}
+          {insurance.data && (
+            <>
+              <StatCard label="Pre-authorizations pending" value={insurance.data.pendingPreAuthorizations} tone={insurance.data.pendingPreAuthorizations ? 'warning' : 'success'} />
+              <StatCard label="Claims in progress" value={insurance.data.claimsSubmitted + insurance.data.claimsUnderReview} hint={`${insurance.data.claimsApproved} approved · ${insurance.data.claimsRejected} rejected`} />
+            </>
+          )}
+        </div>
+      )}
+
       {(pharmacy.data || lab.data || billing.data) && (
         <div className="hms-stats">
           {pharmacy.data && (
@@ -76,6 +95,7 @@ export default function Dashboard({ navigate }) {
           )}
           {billing.data && (
             <>
+              <StatCard label="Collected today" value={formatMoney(billing.data.collectedToday)} tone="success" />
               <StatCard label="Outstanding balance" value={formatMoney(billing.data.outstanding)} tone={billing.data.outstanding > 0 ? 'warning' : 'success'} />
               <StatCard label="Total revenue" value={formatMoney(billing.data.totalRevenue)} tone="success" hint={`${billing.data.paidInvoices} of ${billing.data.totalInvoices} invoices paid`} />
             </>

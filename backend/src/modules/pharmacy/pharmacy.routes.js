@@ -33,7 +33,7 @@ const medicineSchema = z.object({
 
 const listQuery = paging.extend({
     search: z.string().trim().max(100).optional(),
-    status: z.enum(['LOW', 'OUT']).optional(),
+    status: z.enum(['LOW', 'OUT', 'NEAR_EXPIRY', 'EXPIRED']).optional(),
     includeInactive: z.enum(['true', 'false']).optional().transform(value => value === 'true')
 });
 
