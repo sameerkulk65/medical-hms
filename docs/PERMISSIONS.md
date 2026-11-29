@@ -31,11 +31,11 @@ REC Receptionist · PHA Pharmacist · LAB Lab Technician · ACC Accountant · HR
 | `nurses:read` | View nurse directory | ● | ● | ● | ● | ● |  |  |  | ● |
 | `staff:read` | View employee records (all) | ● | ● |  |  |  |  |  |  | ● |
 | `staff:read_self` | View own employee profile | ● |  | ○ | ○ | ○ | ○ | ○ | ○ | ○ |
-| `staff:create` | Register a new employee (doctor, nurse, ...) | ● | ● |  |  |  |  |  |  | ● |
-| `staff:update` | Edit employee details | ● | ● |  |  |  |  |  |  | ● |
-| `staff:change_status` | Active / On Leave / Inactive / Resigned / Suspended | ● | ● |  |  |  |  |  |  | ● |
-| `staff:manage_account` | Create, activate or revoke an employee login | ● | ● |  |  |  |  |  |  | ● |
-| `staff:reassign_duties` | Hand over duties of a departing employee | ● | ● |  |  |  |  |  |  | ● |
+| `staff:create` | Register a new employee (doctor, nurse, ...) | ● | ● |  |  |  |  |  |  |  |
+| `staff:update` | Edit employee details | ● | ● |  |  |  |  |  |  |  |
+| `staff:change_status` | Active / On Leave / Inactive / Resigned / Suspended | ● | ● |  |  |  |  |  |  |  |
+| `staff:manage_account` | Create, activate, deactivate or reset an employee login | ● | ● |  |  |  |  |  |  |  |
+| `staff:reassign_duties` | Hand over duties of a departing employee | ● | ● |  |  |  |  |  |  |  |
 | `hr:attendance_write` | Record attendance | ● | ● |  |  |  |  |  |  | ● |
 | `hr:attendance_read` | View attendance | ● | ● | ○ | ○ | ○ | ○ | ○ | ○ | ● |
 | `hr:leave_request` | Request leave | ● |  | ○ | ○ | ○ | ○ | ○ | ○ | ○ |
@@ -104,9 +104,9 @@ Super Admin holds every permission. Two are Super Admin only: `settings:system` 
 ## Staff registration rules (backend-enforced)
 
 1. There is **no public sign-up**. Doctors and nurses cannot register themselves.
-2. Only HA, HR or SA can create employees (`staff:create`).
-3. An employee gets a login only through `staff:manage_account`, by HA or HR.
-4. Only the Super Admin can create or change **Hospital Administrator** and **Super Admin** accounts, so HR cannot promote anyone to admin.
+2. Only HA or SA can create employees (`staff:create`). HR Manager has read-only access to staff information.
+3. An employee gets a login only through `staff:manage_account`, by HA or SA. The backend also checks the role itself, so a database that still gives HR these permissions does not let HR change staff records or accounts. The login is created with a one-time temporary password, shown once, and the user must change it at first sign-in.
+4. Only the Super Admin can create or change **Hospital Administrator** accounts. **Super Admin** accounts cannot be changed through the application at all (so the last active Super Admin cannot be removed); use the `reset-admin-password` script on the server.
 5. A user cannot change their own role or status.
 6. A refund must be approved by someone other than the person who requested it.
 

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api, describeError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
-import { useAsync, useDebounced, formatDate, formatMoney, fullName, titleCase } from '../hooks';
+import { useAsync, useDebounced, formatDate, formatDateTime, formatMoney, fullName, titleCase } from '../hooks';
 import { Badge, EmptyState, ErrorBanner, Field, Modal, PageHeader, Panel, SearchBox, Spinner, useFeedback } from '../components/ui';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -71,7 +71,152 @@ function ScheduleModal({ doctor, onClose, onSaved }) {
   );
 }
 
-function ProfileModal({ member, onClose, onEditSchedule, canEditSchedule }) {
+const ADMIN_ROLES = ['SUPER_ADMIN', 'HOSPITAL_ADMIN'];
+
+// Shown once after a login is created or a password is reset. The password lives
+// only in this component's state: it is not stored, logged or fetched again.
+function PasswordModal({ issued, onClose }) {
+  const [copied, setCopied] = useState(false);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(issued.password);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  return (
+    <Modal title={issued.kind === 'created' ? 'Login created' : 'Password reset'} onClose={onClose}>
+      <p>Give this temporary password to <strong>{issued.name}</strong> now. <strong>It will not be shown again.</strong> They must choose a new password the first time they sign in{issued.kind === 'reset' ? ', and every device they were signed in on has been signed out' : ''}.</p>
+      <p className="hms-muted" style={{ margin: '4px 0' }}>Sign-in email: {issued.email}</p>
+      <pre className="hms-code" style={{ fontSize: 20, letterSpacing: 1, textAlign: 'center', margin: '12px 0' }} data-testid="temporary-password">{issued.password}</pre>
+      <div className="hms-modal-actions">
+        <button type="button" className="hms-btn ghost" onClick={copy}>{copied ? 'Copied' : 'Copy password'}</button>
+        <button type="button" className="hms-btn primary" onClick={onClose}>I have passed it on</button>
+      </div>
+    </Modal>
+  );
+}
+
+function AccountPanel({ row, onChanged, onIssued }) {
+  const { toast, confirm } = useFeedback();
+  const [busy, setBusy] = useState('');
+  const [newRole, setNewRole] = useState('');
+
+  if (!row) return null;
+
+  const account = row.account;
+  const roles = row.assignableRoles || [];
+  const chosenRole = newRole || roles[0] || '';
+
+  async function run(label, action) {
+    setBusy(label);
+
+    try {
+      await action();
+      onChanged();
+    } catch (error) {
+      toast.error(error);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  const create = () => run('create', async () => {
+    const res = await api(`/staff/${row.employeeId}/account`, { method: 'POST', body: { role: chosenRole } });
+
+    toast.success('Login created.');
+    onIssued({ kind: 'created', name: row.name, email: res.data.email, password: res.temporaryPassword });
+  });
+
+  const patch = (label, body, message) => run(label, async () => {
+    await api(`/staff/accounts/${account.id}`, { method: 'PATCH', body });
+    toast.success(message);
+  });
+
+  async function deactivate() {
+    const ok = await confirm({ title: 'Deactivate login', message: `${row.name} will be signed out everywhere and will not be able to sign in until the login is activated again.`, confirmLabel: 'Deactivate', danger: true });
+
+    if (ok) patch('active', { isActive: false }, 'Login deactivated.');
+  }
+
+  async function reset() {
+    const ok = await confirm({ title: 'Reset password', message: `Issue a new temporary password for ${row.name}? Their current password stops working and every device they are signed in on is signed out.`, confirmLabel: 'Reset password', danger: true });
+
+    if (!ok) return;
+
+    run('reset', async () => {
+      const res = await api(`/staff/accounts/${account.id}/reset-password`, { method: 'POST' });
+
+      toast.success('Password reset.');
+      onIssued({ kind: 'reset', name: row.name, email: account.email, password: res.temporaryPassword });
+    });
+  }
+
+  async function signOutAll() {
+    const ok = await confirm({ title: 'Sign out everywhere', message: `End every session of ${row.name}? They stay able to sign in again with their password.`, confirmLabel: 'Sign out everywhere', danger: true });
+
+    if (ok) run('sessions', async () => { toast.success((await api(`/staff/accounts/${account.id}/revoke-sessions`, { method: 'POST' })).message); });
+  }
+
+  return (
+    <>
+      <h4 style={{ margin: '20px 0 8px' }}>Login account</h4>
+
+      {!account ? (
+        <>
+          <p className="hms-muted">This staff member has no login yet.</p>
+          {row.canCreate ? (
+            <div className="hms-inline-form">
+              {roles.length > 1 && (
+                <Field label="Role">
+                  <select value={chosenRole} onChange={event => setNewRole(event.target.value)}>{roles.map(role => <option key={role} value={role}>{titleCase(role)}</option>)}</select>
+                </Field>
+              )}
+              <button type="button" className="hms-btn primary" disabled={Boolean(busy) || !chosenRole} onClick={create}>{busy === 'create' ? 'Creating…' : `Create login${roles.length === 1 ? ` (${titleCase(roles[0])})` : ''}`}</button>
+            </div>
+          ) : <p className="hms-muted">Only a Super Admin or Hospital Admin can create logins, and only for active staff.</p>}
+        </>
+      ) : (
+        <>
+          <dl className="hms-details">
+            <div><dt>Sign-in email</dt><dd>{account.email}</dd></div>
+            <div><dt>Role</dt><dd>{titleCase(account.role?.key)}</dd></div>
+            <div><dt>Status</dt><dd><Badge value={account.locked ? 'SUSPENDED' : account.isActive ? 'ACTIVE' : 'INACTIVE'} label={account.locked ? 'locked' : account.isActive ? 'active' : 'inactive'} /></dd></div>
+            <div><dt>Last sign-in</dt><dd>{account.lastLoginAt ? formatDateTime(account.lastLoginAt) : 'Never'}</dd></div>
+            {account.mustChangePassword && <div><dt>Password</dt><dd>Must be changed at next sign-in</dd></div>}
+          </dl>
+
+          {row.canManage ? (
+            <>
+              <div className="hms-page-actions" style={{ marginTop: 12, flexWrap: 'wrap' }}>
+                {account.isActive
+                  ? <button type="button" className="hms-btn small danger-ghost" disabled={Boolean(busy)} onClick={deactivate}>Deactivate</button>
+                  : <button type="button" className="hms-btn small ghost" disabled={Boolean(busy)} onClick={() => patch('active', { isActive: true }, 'Login activated.')}>Activate</button>}
+                {account.locked && <button type="button" className="hms-btn small ghost" disabled={Boolean(busy)} onClick={() => patch('unlock', { unlock: true }, 'Login unlocked.')}>Unlock</button>}
+                <button type="button" className="hms-btn small ghost" disabled={Boolean(busy)} onClick={reset}>{busy === 'reset' ? 'Resetting…' : 'Reset password'}</button>
+                <button type="button" className="hms-btn small ghost" disabled={Boolean(busy)} onClick={signOutAll}>Sign out everywhere</button>
+              </div>
+
+              {roles.length > 1 && (
+                <div className="hms-inline-form" style={{ marginTop: 12 }}>
+                  <Field label="Change role">
+                    <select value={newRole || account.role?.key} onChange={event => setNewRole(event.target.value)}>{roles.map(role => <option key={role} value={role}>{titleCase(role)}</option>)}</select>
+                  </Field>
+                  <button type="button" className="hms-btn small ghost" disabled={Boolean(busy) || !newRole || newRole === account.role?.key} onClick={() => patch('role', { role: newRole }, 'Role changed. The user was signed out.')}>Save role</button>
+                </div>
+              )}
+            </>
+          ) : <p className="hms-muted" style={{ marginTop: 10 }}>You can view this login but not change it.</p>}
+        </>
+      )}
+    </>
+  );
+}
+
+function ProfileModal({ member, onClose, onEditSchedule, canEditSchedule, accountRow, onAccountChanged, onIssued }) {
   const isDoctor = member.type === 'DOCTOR';
   const schedules = [...(member.doctor?.schedules || [])].sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.startTime.localeCompare(b.startTime));
 
@@ -113,6 +258,8 @@ function ProfileModal({ member, onClose, onEditSchedule, canEditSchedule }) {
           {canEditSchedule && <div className="hms-modal-actions"><button type="button" className="hms-btn primary" onClick={onEditSchedule}>Edit availability</button></div>}
         </>
       )}
+
+      <AccountPanel row={accountRow} onChanged={onAccountChanged} onIssued={onIssued} />
     </Modal>
   );
 }
@@ -233,7 +380,7 @@ function RegisterModal({ type, onClose, onSaved }) {
           <Field label="Address" wide><textarea value={form.address} onChange={set('address')} /></Field>
         </div>
 
-        <p className="hms-muted">Registering creates the staff record only. A login account is not created.</p>
+        <p className="hms-muted">Registering creates the staff record only. Create the login afterwards from the staff member's profile.</p>
 
         <div className="hms-modal-actions">
           <button type="button" className="hms-btn ghost" onClick={onClose}>Cancel</button>
@@ -245,24 +392,35 @@ function RegisterModal({ type, onClose, onSaved }) {
 }
 
 export default function Staff({ type }) {
-  const { can } = useAuth();
+  const { can, user } = useAuth();
+  // The server enforces this too; here it only decides which buttons to show.
+  const isStaffAdmin = ADMIN_ROLES.includes(user.role);
   const isDoctor = type === 'DOCTOR';
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState(null);
   const [schedule, setSchedule] = useState(null);
   const [registering, setRegistering] = useState(false);
+  const [issued, setIssued] = useState(null);
   const query = useDebounced(search);
 
   const list = useAsync(() => api('/staff/directory', { params: { type, search: query } }).then(res => res.data), [type, query]);
   const rows = list.data || [];
   const showContact = rows.some(row => row.email !== undefined);
 
+  // Login accounts, for those who may read staff records (HR Manager can look, not change).
+  const accountsList = useAsync(
+    () => (can('staff:read') ? api('/staff/accounts', { params: { type, limit: 500 } }).then(res => res.data) : Promise.resolve([])),
+    [type]
+  );
+  const accountRows = Object.fromEntries((accountsList.data || []).map(row => [row.employeeId, row]));
+  const showAccounts = can('staff:read');
+
   return (
     <>
       <PageHeader
         title={isDoctor ? 'Doctors' : 'Nurses'}
         subtitle={isDoctor ? 'Doctor profiles, specializations and weekly availability' : 'Nurse profiles and shifts'}
-        actions={can('staff:create') && <button type="button" className="hms-btn primary" onClick={() => setRegistering(true)}>+ Register {isDoctor ? 'doctor' : 'nurse'}</button>}
+        actions={can('staff:create') && isStaffAdmin && <button type="button" className="hms-btn primary" onClick={() => setRegistering(true)}>+ Register {isDoctor ? 'doctor' : 'nurse'}</button>}
       />
 
       <Panel flush>
@@ -276,7 +434,7 @@ export default function Staff({ type }) {
         {list.loading && !list.data ? <Spinner /> : rows.length === 0 && !list.error ? (
           <EmptyState
             title={query ? 'No staff match your search' : `No ${isDoctor ? 'doctors' : 'nurses'} registered yet`}
-            hint={can('staff:create') && !query ? 'Use the Register button to add the first one.' : undefined}
+            hint={can('staff:create') && isStaffAdmin && !query ? 'Use the Register button to add the first one.' : undefined}
           />
         ) : (
           <div className="hms-table-wrap">
@@ -286,7 +444,7 @@ export default function Staff({ type }) {
                   <th>ID</th><th>Name</th><th>Department</th><th>{isDoctor ? 'Specialization' : 'Qualification'}</th><th>Experience</th>
                   {isDoctor && <th className="num">Fee</th>}
                   {showContact && <th>Contact</th>}
-                  <th>Status</th><th />
+                  <th>Status</th>{showAccounts && <th>Login</th>}<th />
                 </tr>
               </thead>
               <tbody>
@@ -300,6 +458,13 @@ export default function Staff({ type }) {
                     {isDoctor && <td className="num">{formatMoney(member.doctor?.consultationFee)}</td>}
                     {showContact && <td>{member.phone || '—'}<br /><small className="hms-muted">{member.email}</small></td>}
                     <td><Badge value={member.status} /></td>
+                    {showAccounts && (
+                      <td>
+                        {accountRows[member.id]?.account
+                          ? <Badge value={accountRows[member.id].account.locked ? 'SUSPENDED' : accountRows[member.id].account.isActive ? 'ACTIVE' : 'INACTIVE'} label={accountRows[member.id].account.locked ? 'locked' : accountRows[member.id].account.isActive ? 'has login' : 'login off'} />
+                          : <span className="hms-muted">{accountsList.loading ? '…' : 'No login'}</span>}
+                      </td>
+                    )}
                     <td className="actions"><button type="button" className="hms-btn small ghost" onClick={() => setSelected(member)}>Profile</button></td>
                   </tr>
                 ))}
@@ -311,9 +476,18 @@ export default function Staff({ type }) {
       </Panel>
 
       {selected && !schedule && (
-        <ProfileModal member={selected} onClose={() => setSelected(null)} canEditSchedule={can('staff:update')} onEditSchedule={() => setSchedule(selected)} />
+        <ProfileModal
+          member={selected}
+          onClose={() => setSelected(null)}
+          canEditSchedule={can('staff:update') && isStaffAdmin}
+          onEditSchedule={() => setSchedule(selected)}
+          accountRow={showAccounts ? accountRows[selected.id] : undefined}
+          onAccountChanged={accountsList.reload}
+          onIssued={setIssued}
+        />
       )}
       {schedule && <ScheduleModal doctor={schedule} onClose={() => setSchedule(null)} onSaved={() => { setSchedule(null); setSelected(null); list.reload(); }} />}
+      {issued && <PasswordModal issued={issued} onClose={() => setIssued(null)} />}
       {registering && <RegisterModal type={type} onClose={() => setRegistering(false)} onSaved={() => { setRegistering(false); list.reload(); }} />}
     </>
   );

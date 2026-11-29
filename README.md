@@ -196,7 +196,7 @@ Run the database migrations against the production database with `npm run prisma
 ## Limitations
 
 - Nurses and other roles limited to "assigned" records see no patients: the assigned rule exists for doctors only.
-- Staff cannot yet sign in (no account-creation screen); nurse-to-patient assignment is not built.
+- Staff logins are created by a Super Admin or Hospital Admin from the staff profile (one-time temporary password, changed at first sign-in). Only doctors and nurses can be registered in the screens so far, so the other staff types cannot get logins yet. Nurse-to-patient assignment is not built.
 - Emergency, ambulance, inventory/supplier, notifications and analytics modules from the original design are not built.
 - Uploaded files are not virus-scanned. They are validated by content type and kept private on the server's disk, which must be backed up with the database.
 - The Neon database and the stored files are a development setup. A production deployment needs backups, HTTPS, hardening and a compliance review.
