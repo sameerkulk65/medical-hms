@@ -353,3 +353,85 @@
   .form-heading h2 { font-size: 25px; }
   .login-form .auth-links { flex-direction: column; align-items: flex-start; gap: 6px; }
 }
+
+/* ---- Dashboard redesign: compact KPI row, occupancy, bed map, alerts ---- */
+.dash-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.dash-kpis .hms-stat { padding: 14px 16px; }
+.dash-kpis .hms-stat strong { font-size: 24px; }
+.dash-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; align-items: start; }
+.hms-table.compact td, .hms-table.compact th { padding: 8px 10px; }
+
+.occ-list { display: flex; flex-direction: column; gap: 10px; }
+.occ-row { display: grid; grid-template-columns: minmax(80px, 1.2fr) 3fr auto; gap: 10px; align-items: center; font-size: 13px; }
+.occ-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.occ-bar { height: 10px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; }
+.occ-bar i { display: block; height: 100%; background: var(--primary, #087e8b); }
+.occ-bar i.full { background: var(--danger); }
+.occ-num { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.alert-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.alert-list li { display: flex; justify-content: space-between; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); }
+.alert-list li.warn { background: var(--warning-soft); color: var(--warning); }
+.alert-list li.bad { background: var(--danger-soft); color: var(--danger); }
+
+.bedmap-counts { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 10px; font-size: 13px; color: var(--muted); }
+.bedmap-counts strong { color: var(--text, inherit); font-size: 16px; }
+.bedmap-counts .occupied strong { color: var(--danger); }
+.bedmap-counts .available strong { color: var(--success); }
+.bedmap-counts .cleaning strong { color: var(--warning); }
+.bedmap-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); margin-bottom: 14px; }
+.bedmap-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; }
+.bedmap-legend i.occupied, .bed-tile.occupied, .bed-chip.occupied { background: #d64545; }
+.bedmap-legend i.available, .bed-tile.available, .bed-chip.available { background: #2e9e5b; }
+.bedmap-legend i.cleaning, .bed-tile.cleaning, .bed-chip.cleaning { background: #e6b422; }
+.bedmap-legend i.other, .bed-tile.other, .bed-chip.other { background: #8a97a6; }
+.bedmap-group { margin-bottom: 16px; }
+.bedmap-group h4 { margin: 0 0 8px; font-size: 14px; }
+.bedmap-ward p { margin: 6px 0; font-size: 13px; }
+.bedmap-ward p small { margin-left: 8px; color: var(--muted); }
+.bedmap-beds { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 8px; }
+.bed-tile { aspect-ratio: 1; border: 0; border-radius: 10px; color: #fff; font-weight: 600; font-size: 12px; cursor: pointer; }
+.bed-tile.cleaning { color: #3a2f00; }
+.bed-tile:hover { outline: 2px solid var(--text, #12262b); outline-offset: 1px; }
+.bed-chip { display: inline-block; padding: 2px 10px; border-radius: 12px; color: #fff; font-size: 12px; font-weight: 600; }
+.bed-chip.cleaning { color: #3a2f00; }
+.bed-details { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 12px 0 0; }
+.bed-details dt { color: var(--muted); }
+.bed-details dd { margin: 0; }
+
+@media (max-width: 900px) { .dash-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 420px) { .dash-kpis { grid-template-columns: 1fr; } }
+.hms-toolbar .hms-tabs { margin-bottom: 0; border-bottom: 0; }
+
+/* ---- Document upload: file queue and photographed pages ---- */
+.doc-queue { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.doc-queue li { display: grid; grid-template-columns: minmax(140px, 2fr) minmax(0, 2fr) minmax(90px, 2fr) auto; gap: 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; }
+.doc-queue li.error { border-color: var(--danger); background: var(--danger-soft); }
+.doc-queue li.done { border-color: var(--success); background: var(--success-soft); }
+.doc-queue .doc-state { font-size: 13px; }
+.doc-queue li.error .doc-state { color: var(--danger); }
+.doc-page-strip { display: flex; gap: 10px; overflow-x: auto; padding: 4px 0 10px; }
+.doc-page-strip figure { margin: 0; flex: none; width: 96px; text-align: center; }
+.doc-page-strip img { width: 96px; height: 128px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); }
+.doc-page-strip figcaption { display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
+@media (max-width: 640px) { .doc-queue li { grid-template-columns: 1fr auto; } .doc-queue li span:nth-of-type(1) { grid-column: 1 / -1; } }
+
+/* ---- Critical patients ---- */
+.critical-panel {
+  width: 500px;
+  margin-bottom: 35px;
+  padding: 24px 26px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.critical-panel.has-critical {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+.critical-panel h3 { margin: 0 0 8px; font-size: 16px; color: var(--danger); }
+.critical-count { display: inline-block; min-width: 22px; padding: 0 7px; margin-left: 6px; border-radius: 11px; background: var(--danger); color: #fff; font-size: 13px; text-align: center; }
+.critical-panel.has-critical .hms-table th, .critical-panel.has-critical .hms-table td { background: transparent; }
+.critical-card { padding: 10px 12px; border: 1px solid var(--danger); border-radius: 10px; background: var(--danger-soft); }
+.critical-history { margin: 8px 0 0; padding-left: 18px; }
+.critical-history li { margin-bottom: 6px; }

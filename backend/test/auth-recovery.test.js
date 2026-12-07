@@ -500,7 +500,7 @@ test('refresh cookie attributes follow the deployment settings', async () => {
 });
 
 test('health reports configuration without secrets, and can test the database', async () => {
-    const restore = withEnv({ ...MAIL_ENV, DATABASE_URL: 'postgresql://user:secretpw@ep-demo-pooler.example.neon.tech/neondb', CORS_ORIGINS: 'https://hms.example.test' });
+    const restore = withEnv({ ...MAIL_ENV, DATABASE_URL: 'file:C:/SecretFolder/hospital-data.db', CORS_ORIGINS: 'https://hms.example.test' });
     installFakePrisma({ $queryRaw: async () => [{ ok: 1 }] });
     const server = await startApp(freshRequire('../src/app'));
 
@@ -512,7 +512,7 @@ test('health reports configuration without secrets, and can test the database', 
         assert.equal(plain.config.corsConfigured, true);
         assert.equal(plain.config.passwordResetEmailConfigured, true);
         assert.match(plain.config.databaseTag, /^[0-9a-f]{8}$/);
-        assert.ok(!text.includes('secretpw') && !text.includes('user:') && !text.includes('neon.tech'), 'no credentials or host in the response');
+        assert.ok(!text.includes('SecretFolder') && !text.includes('hospital-data'), 'no file path in the response');
         assert.equal(deep.database.reachable, true);
     } finally { await server.close(); restore(); }
 });

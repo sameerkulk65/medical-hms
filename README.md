@@ -8,14 +8,16 @@ A hospital management system: patients, appointments, admissions and discharge, 
 
 | Part | Stack |
 |---|---|
-| Backend | Node.js, Express 5, Prisma 6.19, PostgreSQL (Neon), JWT (access token + rotating refresh cookie), Zod, bcrypt |
+| Backend | Node.js, Express 5, Prisma 6.19, SQLite, JWT (access token + rotating refresh cookie), Zod, bcrypt |
 | Frontend | React 19, Vite (no router or UI library: a small hash router and shared components) |
-| Database | PostgreSQL, 78 tables, six versioned Prisma migrations |
-| Tests | `node:test` with an in-memory fake database |
+| Database | A local SQLite file, 79 tables, two Prisma migrations (a baseline and the integrity rules). The earlier PostgreSQL (Neon) version is kept in `backend/prisma/postgres/` |
+| Tests | `node:test`: most use an in-memory fake database; the SQLite suites use a real temporary SQLite file |
 
 ## Quick start
 
-Requires Node.js 20 or newer and a PostgreSQL database (the project uses Neon).
+Requires Node.js 20 or newer. The database is a single local SQLite file: there is no database server to install. It is created by the migrations (see "Database") and must live **outside OneDrive or any synced folder**, for example `C:/ProgramData/MedicareHMS/dev.db`.
+
+> **Status of the SQLite switch.** The database file `C:/ProgramData/MedicareHMS/dev.db` has been created and seeded with the system data (roles, permissions and the 11 departments), with no demo records. See `docs/SQLITE_MIGRATION.md`. The installed Prisma client is the SQLite one; after pulling these changes on another computer run `npx prisma generate` in `backend/` (with no server running) and `npm run prisma:deploy`.
 
 ```powershell
 npm run setup
@@ -40,8 +42,7 @@ npm run stop
 
 | Variable | Purpose |
 |---|---|
-| `DATABASE_URL` | Pooled Neon connection string (required) |
-| `DIRECT_URL` | Direct (non-pooled) connection string, used by migrations |
+| `DATABASE_URL` | SQLite file address (required), for example `file:C:/ProgramData/MedicareHMS/dev.db`. A PostgreSQL address is refused at start-up. A relative path is resolved against `backend/prisma/` |
 | `JWT_ACCESS_SECRET` | Long random value, at least 32 characters (required) |
 | `JWT_REFRESH_SECRET` | Long random value |
 | `PORT` | Backend port (default 5000) |
@@ -71,8 +72,10 @@ npm run prisma:status
 npm run prisma:deploy
 ```
 
-- Use only `migrate deploy` on the Neon database. Never `migrate dev`, `migrate reset` or `db push`.
-- There are six migrations. They only ever add: nothing is dropped. Delete protection and audit rules are enforced in the database itself (records are archived or changed in status, never deleted).
+- Use only `migrate deploy` on the real database. Never `migrate dev`, `migrate reset` or `db push`.
+- There are two migrations: the baseline (all tables, with the CHECK rules) and the integrity migration (the "only one current ..." indexes and the triggers). Delete protection and append-only logs are enforced in the database itself: records are archived or changed in status, never deleted, and the audit log can be added to but never edited.
+- The server checks at start-up that the file exists, that every migration is applied and that every protection is present, and refuses to run otherwise. `npm run db:check` does the same checks (read-only) while the server runs.
+- Back up the file before any migration: see `docs/BACKUP_AND_RECOVERY.md`.
 - First-time roles, permissions and departments:
 
 ```powershell
@@ -119,7 +122,7 @@ Adds fictional records: 15 patients, 6 doctors, 8 nurses, 15 appointments, 15 me
 - It refuses production, asks you to type the database name (or pass `--yes`), and prints only the database name and a masked host.
 - `npm run seed:demo -- --check` shows what exists and writes nothing.
 - Records are created through the application's own services, so stock, invoice totals, bed occupancy and insurance rules are applied to demo data too.
-- Against a remote database it can take several minutes.
+- On a local SQLite file it takes a few seconds.
 
 ## Modules
 
@@ -176,7 +179,7 @@ npm run check
 npm test
 ```
 
-The tests use an in-memory fake database, so they cover routes, permissions and business rules, **not** real PostgreSQL behaviour. They never read `.env` or contact Neon. The frontend build check is `npm run build` from the project root.
+Most tests use an in-memory fake database, so they cover routes, permissions and business rules but not real database behaviour. Three suites (`sqlite-integrity`, `sqlite-app`, `sqlite-config`) build a **real temporary SQLite file** with the real migrations and check every database protection, the application's real queries, money arithmetic and the nurse patient scope. The temporary files are removed afterwards. No test reads `.env`, touches the real database or contacts Neon. The frontend build check is `npm run build` from the project root.
 
 ## Deploying to a public address
 
@@ -188,7 +191,7 @@ Two layouts work. The first is simplest.
 npm run build
 ```
 
-On the server set `NODE_ENV=production`, `SERVE_FRONTEND=true`, `DATABASE_URL`, `DIRECT_URL`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `TRUST_PROXY=1` (one hosting proxy in front), and start with `npm run start` from `backend/`. No `VITE_API_URL`, `CORS_ORIGINS` or cookie settings are needed.
+On the server set `NODE_ENV=production`, `SERVE_FRONTEND=true`, `DATABASE_URL` (a SQLite file on a persistent local disk of that server), `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `TRUST_PROXY=1` (one hosting proxy in front), and start with `npm run start` from `backend/`. No `VITE_API_URL`, `CORS_ORIGINS` or cookie settings are needed.
 
 **B. Frontend and API on different addresses.** Build the frontend with `VITE_API_URL=https://api.example.com/api` (see `frontend/frontend/.env.production.example`; it is baked in at build time). On the API server also set `CORS_ORIGINS=https://app.example.com`, `COOKIE_SAMESITE=none` and `COOKIE_SECURE=true` (HTTPS is required), and `TRUST_PROXY=1`.
 
@@ -209,7 +212,8 @@ Run the database migrations against the production database with `npm run prisma
 - **"Invalid login credentials or account access is unavailable"** is the same message for a wrong password, an unknown address, an inactive account and (until the password is also correct) a locked one, by design. Check in order: the address and password (use Show), whether five wrong attempts locked it (15 minutes), and whether the server uses the right database (`npm run check:deploy`). The sign-in events (`LOGIN_FAILED`, `LOGIN_FAILED_UNKNOWN`) are in the audit log with the device type, which shows whether attempts from a phone reached the server at all.
 
 - **"API endpoint not found" on Pharmacy, Laboratory, Billing, Admissions, Insurance**: an old backend process is still on port 5000. Run `npm run stop`, then `npm start`. `http://localhost:5000/api/health` lists the modules the running backend has.
-- **Slow first screens**: a remote database costs about 300 ms per query and several seconds per new connection. The backend opens a few connections at startup (`DB_WARM_CONNECTIONS`, default 4).
+- **"The database file was not found" / "has no migration history" / "protections are missing"** at start-up: the SQLite file has not been created or migrated, or a protection was dropped. Run `npm run prisma:deploy` from `backend/` (create the folder first), then `npm run db:check`. Nothing creates the file automatically, so a wrong path is never mistaken for an empty hospital.
+- **"database is locked"**: another program has the file open for writing (a backup tool, a second server, a sync client). Close it; keep the file outside OneDrive.
 - **`prisma generate` fails with EPERM on Windows**: a server is holding the engine file. Stop it first.
 
 ## Limitations
@@ -218,7 +222,7 @@ Run the database migrations against the production database with `npm run prisma
 - Staff logins are created by a Super Admin or Hospital Admin from the staff profile (one-time temporary password, changed at first sign-in). Only doctors and nurses can be registered in the screens so far, so the other staff types cannot get logins yet. Nurse-to-patient assignment is not built.
 - Emergency, ambulance, inventory/supplier, notifications and analytics modules from the original design are not built.
 - Uploaded files are not virus-scanned. They are validated by content type and kept private on the server's disk, which must be backed up with the database.
-- The Neon database and the stored files are a development setup. A production deployment needs backups, HTTPS, hardening and a compliance review.
+- The SQLite file and the stored files are a development setup. SQLite allows one writer at a time, which suits one hospital server, not several servers sharing a file. A production deployment needs backups, disk encryption (for example BitLocker), HTTPS, hardening and a compliance review.
 
 ## Folder guide
 

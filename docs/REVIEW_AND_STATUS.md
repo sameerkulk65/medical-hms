@@ -106,3 +106,11 @@ Production or real patient data: not ready.
 - **Dependencies audited:** frontend 0 vulnerabilities; backend 6 (4 high, 2 moderate), all in the Prisma command-line tool and the nodemon file watcher, fixed only by a Prisma 7 major upgrade. Not applied.
 - **Tests:** 160 backend tests pass, syntax check and frontend build pass. They use a fake database; nothing from this phase has been run against Neon. Items 2, 3, 8 and 9 of the earlier "still open" list are resolved or superseded: see `docs/FEATURE_STATUS.md` for the current state.
 - **Migrations:** none added. No migration, seed or write against Neon was run in this phase.
+
+## Update 2026-11-30: move from PostgreSQL (Neon) to SQLite
+
+- Work is on the branch `feature/sqlite-migration`; the PostgreSQL version stays on `chore/phase2-security-fixes`. The Neon database was not touched. See `docs/SQLITE_MIGRATION.md`.
+- **Done:** SQLite schema and two migrations (baseline with the 24 CHECK rules; integrity with 6 partial unique indexes and 29 triggers), start-up checks that refuse to run without the file or any protection, one-connection configuration with WAL, date-only guard, replacement of row locks and case-insensitive search, seed and deployment script changes, `npm run db:check` and `npm run db:backup`, new backup and recovery guide.
+- **Tests:** 277 backend tests pass. The `sqlite-integrity`, `sqlite-app` and `sqlite-config` suites run against a real temporary SQLite file and cover every protection, the money rules (rounding, partial payments, overpayment, concurrent payments, insurance settlements), concurrent bookings and admissions, the nurse ward scope, sessions, audit and documents. A run against deliberately broken migrations fails as it should.
+- **Found and fixed:** the Phase 1 ward assignment code allowed several open wards per nurse, which the database (as in PostgreSQL) forbids; it now keeps the database rule and says so clearly.
+- **Final step done:** the database `C:\ProgramData\MedicareHMS\dev.db` was created, the installed Prisma client switched, and the system data seeded (no demo data). The first administrator is created by the owner at a hidden password prompt.

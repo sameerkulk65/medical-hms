@@ -3,6 +3,7 @@ const billing = require('../billing/billing.service');
 const { HttpError } = require('../../utils/http-error');
 const { newNumber } = require('../../utils/numbers');
 const { toCents, fromCents } = require('../../utils/parse');
+const { lockRow } = require('../../utils/locks');
 
 // This is an internal workflow. Nothing here contacts an insurer: staff record
 // what the insurer told them, and the system keeps the numbers consistent.
@@ -96,7 +97,7 @@ async function listProviders({ search, includeInactive }) {
     return prisma.insuranceProvider.findMany({
         where: {
             ...(includeInactive ? {} : { isActive: true }),
-            ...(search ? { OR: [{ name: { contains: search, mode: 'insensitive' } }, { code: { contains: search, mode: 'insensitive' } }] } : {})
+            ...(search ? { OR: [{ name: { contains: search } }, { code: { contains: search } }] } : {})
         },
         orderBy: { name: 'asc' },
         include: { _count: { select: { policies: true } } }
@@ -124,11 +125,11 @@ async function listPolicies({ patientId, providerId, status, search, page, limit
         ...(search
             ? {
                 OR: [
-                    { policyNumber: { contains: search, mode: 'insensitive' } },
-                    { memberId: { contains: search, mode: 'insensitive' } },
-                    { patient: { firstName: { contains: search, mode: 'insensitive' } } },
-                    { patient: { lastName: { contains: search, mode: 'insensitive' } } },
-                    { patient: { uhid: { contains: search, mode: 'insensitive' } } }
+                    { policyNumber: { contains: search } },
+                    { memberId: { contains: search } },
+                    { patient: { firstName: { contains: search } } },
+                    { patient: { lastName: { contains: search } } },
+                    { patient: { uhid: { contains: search } } }
                 ]
             }
             : {})
@@ -294,10 +295,10 @@ async function listPreAuths({ status, patientId, search, page, limit }) {
         ...(search
             ? {
                 OR: [
-                    { preAuthNumber: { contains: search, mode: 'insensitive' } },
-                    { authorizationReference: { contains: search, mode: 'insensitive' } },
-                    { patient: { firstName: { contains: search, mode: 'insensitive' } } },
-                    { patient: { lastName: { contains: search, mode: 'insensitive' } } }
+                    { preAuthNumber: { contains: search } },
+                    { authorizationReference: { contains: search } },
+                    { patient: { firstName: { contains: search } } },
+                    { patient: { lastName: { contains: search } } }
                 ]
             }
             : {})
@@ -454,11 +455,11 @@ async function listClaims({ status, patientId, providerId, search, page, limit }
         ...(search
             ? {
                 OR: [
-                    { claimNumber: { contains: search, mode: 'insensitive' } },
-                    { patientInsurance: { policyNumber: { contains: search, mode: 'insensitive' } } },
-                    { patientInsurance: { patient: { firstName: { contains: search, mode: 'insensitive' } } } },
-                    { patientInsurance: { patient: { lastName: { contains: search, mode: 'insensitive' } } } },
-                    { invoice: { invoiceNumber: { contains: search, mode: 'insensitive' } } }
+                    { claimNumber: { contains: search } },
+                    { patientInsurance: { policyNumber: { contains: search } } },
+                    { patientInsurance: { patient: { firstName: { contains: search } } } },
+                    { patientInsurance: { patient: { lastName: { contains: search } } } },
+                    { invoice: { invoiceNumber: { contains: search } } }
                 ]
             }
             : {})
@@ -550,7 +551,7 @@ async function createClaim(user, data, options = {}) {
 
 async function changeClaimStatus(id, user, { status, note, approvedAmount, rejectionReason }) {
     await prisma.$transaction(async tx => {
-        await tx.$queryRaw`SELECT 1 FROM "insurance_claims" WHERE "id" = ${id}::uuid FOR UPDATE`;
+        await lockRow(tx, 'insurance_claims', id);
 
         const claim = await tx.insuranceClaim.findUnique({ where: { id }, include: { patientInsurance: true } });
 
@@ -604,7 +605,7 @@ async function changeClaimStatus(id, user, { status, note, approvedAmount, rejec
 // settlement and the invoice balance can never disagree.
 async function addSettlement(id, user, { amount, transactionReference, receivedAt, paymentMode, details }) {
     await prisma.$transaction(async tx => {
-        await tx.$queryRaw`SELECT 1 FROM "insurance_claims" WHERE "id" = ${id}::uuid FOR UPDATE`;
+        await lockRow(tx, 'insurance_claims', id);
 
         const claim = await tx.insuranceClaim.findUnique({ where: { id } });
 

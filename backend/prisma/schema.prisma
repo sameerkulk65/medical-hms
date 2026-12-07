@@ -2,14 +2,23 @@ generator client {
   provider = "prisma-client-js"
 }
 
+// SQLite (a single local file). The PostgreSQL/Neon version of this schema is kept in prisma/postgres/.
+//
+// Differences from the PostgreSQL schema, all deliberate:
+//   - No native-type attributes (@db.Uuid, @db.Decimal, @db.Date): SQLite stores ids as text, money and
+//     decimals as numbers, and dates as full timestamps. The application writes date-only values as
+//     UTC midnight, so comparisons by date keep working.
+//   - Two list columns became Json? (SQLite has no list columns): NurseProfile.availableShifts and
+//     VitalSign.flags. Both hold a JSON array; the application treats null as an empty list.
+//   - Database-level protections (delete protection, append-only logs, CHECK rules and partial unique
+//     indexes) cannot be written in this file. They are added by a hand-written migration.
 datasource db {
-  provider  = "postgresql"
-  url       = env("DATABASE_URL")
-  directUrl = env("DIRECT_URL")
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
 }
 
 model Role {
-  id          String           @id @default(uuid()) @db.Uuid
+  id          String           @id @default(uuid())
   key         RoleKey          @unique
   name        String
   description String?
@@ -21,7 +30,7 @@ model Role {
 }
 
 model Permission {
-  id          String           @id @default(uuid()) @db.Uuid
+  id          String           @id @default(uuid())
   key         String           @unique
   module      String
   description String?
@@ -32,8 +41,8 @@ model Permission {
 }
 
 model RolePermission {
-  roleId       String          @db.Uuid
-  permissionId String          @db.Uuid
+  roleId       String
+  permissionId String
   scope        PermissionScope @default(ALL)
   permission   Permission      @relation(fields: [permissionId], references: [id], onDelete: Cascade)
   role         Role            @relation(fields: [roleId], references: [id], onDelete: Cascade)
@@ -43,12 +52,12 @@ model RolePermission {
 }
 
 model UserAccount {
-  id                                String                     @id @default(uuid()) @db.Uuid
+  id                                String                     @id @default(uuid())
   email                             String                     @unique
   passwordHash                      String
   displayName                       String
-  roleId                            String                     @db.Uuid
-  employeeId                        String?                    @unique @db.Uuid
+  roleId                            String
+  employeeId                        String?                    @unique
   isActive                          Boolean                    @default(true)
   tokenVersion                      Int                        @default(0)
   mustChangePassword                Boolean                    @default(true)
@@ -99,12 +108,15 @@ model UserAccount {
   vitalSignRecordedBy               VitalSign[]                @relation("VitalRecordedBy")
 
   @@index([roleId])
+  criticalFlagsMarked   PatientCriticalFlag[] @relation("CriticalFlagMarkedBy")
+  criticalFlagsResolved PatientCriticalFlag[] @relation("CriticalFlagResolvedBy")
+
   @@map("user_accounts")
 }
 
 model RefreshToken {
-  id        String      @id @default(uuid()) @db.Uuid
-  userId    String      @db.Uuid
+  id        String      @id @default(uuid())
+  userId    String
   tokenHash String      @unique
   expiresAt DateTime
   revokedAt DateTime?
@@ -118,7 +130,7 @@ model RefreshToken {
 }
 
 model DashboardPreference {
-  userId String      @id @db.Uuid
+  userId String      @id
   theme  String      @default("light")
   layout Json?
   user   UserAccount @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -127,8 +139,8 @@ model DashboardPreference {
 }
 
 model AuditLog {
-  id         String       @id @default(uuid()) @db.Uuid
-  actorId    String?      @db.Uuid
+  id         String       @id @default(uuid())
+  actorId    String?
   actorName  String?
   actorRole  String?
   action     String
@@ -154,7 +166,7 @@ model HospitalSettings {
   address        String?
   phone          String?
   email          String?
-  logoDocId      String?   @db.Uuid
+  logoDocId      String?
   currency       String    @default("INR")
   timezone       String    @default("Asia/Kolkata")
   taxNumber      String?
@@ -168,12 +180,12 @@ model HospitalSettings {
 }
 
 model Department {
-  id            String              @id @default(uuid()) @db.Uuid
+  id            String              @id @default(uuid())
   code          String              @unique
   name          String              @unique
   description   String?
   isActive      Boolean             @default(true)
-  headId        String?             @db.Uuid
+  headId        String?
   createdAt     DateTime            @default(now())
   admissions    Admission[]
   appointments  Appointment[]
@@ -196,7 +208,7 @@ model NumberSequence {
 }
 
 model Document {
-  id               String              @id @default(uuid()) @db.Uuid
+  id               String              @id @default(uuid())
   storageProvider  String              @default("supabase")
   bucket           String
   storageKey       String
@@ -206,7 +218,7 @@ model Document {
   mimeType         String
   sizeBytes        Int
   sha256           String
-  uploadedById     String?             @db.Uuid
+  uploadedById     String?
   createdAt        DateTime            @default(now())
   removedAt        DateTime?
   removeReason     String?
@@ -219,6 +231,7 @@ model Document {
   dischargePdfs    DischargeSummary[]  @relation("DischargePdf")
   accessLogs       DocumentAccessLog[]
   patientDocument  PatientDocument?
+  replacedBy       PatientDocument[]   @relation("DocumentReplaces")
 
   @@unique([bucket, storageKey])
   @@index([category, status])
@@ -227,9 +240,9 @@ model Document {
 }
 
 model DocumentAccessLog {
-  id         String         @id @default(uuid()) @db.Uuid
-  documentId String         @db.Uuid
-  userId     String?        @db.Uuid
+  id         String         @id @default(uuid())
+  documentId String
+  userId     String?
   action     DocumentAction
   ipAddress  String?
   userAgent  String?
@@ -243,24 +256,24 @@ model DocumentAccessLog {
 }
 
 model Employee {
-  id                    String              @id @default(uuid()) @db.Uuid
+  id                    String              @id @default(uuid())
   employeeCode          String              @unique
   type                  EmployeeType
   firstName             String
   lastName              String
   email                 String              @unique
   phone                 String
-  dateOfBirth           DateTime?           @db.Date
+  dateOfBirth           DateTime?
   gender                Gender              @default(UNDISCLOSED)
   address               String?
   emergencyContactName  String?
   emergencyContactPhone String?
   qualification         String?
-  photoDocumentId       String?             @db.Uuid
-  departmentId          String?             @db.Uuid
+  photoDocumentId       String?
+  departmentId          String?
   status                EmploymentStatus    @default(ACTIVE)
-  joiningDate           DateTime            @db.Date
-  departureDate         DateTime?           @db.Date
+  joiningDate           DateTime
+  departureDate         DateTime?
   departureReason       String?
   archivedAt            DateTime?
   createdAt             DateTime            @default(now())
@@ -291,10 +304,10 @@ model Employee {
 }
 
 model EmployeeDocument {
-  id         String   @id @default(uuid()) @db.Uuid
-  employeeId String   @db.Uuid
+  id         String   @id @default(uuid())
+  employeeId String
   docType    String
-  documentId String   @db.Uuid
+  documentId String
   createdAt  DateTime @default(now())
   document   Document @relation(fields: [documentId], references: [id])
   employee   Employee @relation(fields: [employeeId], references: [id])
@@ -304,12 +317,12 @@ model EmployeeDocument {
 }
 
 model DoctorProfile {
-  employeeId                String                    @id @db.Uuid
+  employeeId                String                    @id
   specialization            String
   medicalRegistrationNumber String                    @unique
   registrationCouncil       String?
   opdRoom                   String?
-  consultationFee           Decimal                   @default(0) @db.Decimal(12, 2)
+  consultationFee           Decimal                   @default(0)
   experienceYears           Int                       @default(0)
   bio                       String?
   acceptsAppointments       Boolean                   @default(true)
@@ -327,12 +340,15 @@ model DoctorProfile {
   prescriptions             Prescription[]
 
   @@index([specialization])
+  criticalFlagsAssigned PatientCriticalFlag[] @relation("CriticalFlagDoctor")
+  smsDeliveries         SmsDelivery[]
+
   @@map("doctor_profiles")
 }
 
 model DoctorSchedule {
-  id          String        @id @default(uuid()) @db.Uuid
-  doctorId    String        @db.Uuid
+  id          String        @id @default(uuid())
+  doctorId    String
   dayOfWeek   Int
   startTime   String
   endTime     String
@@ -345,11 +361,11 @@ model DoctorSchedule {
 }
 
 model NurseProfile {
-  employeeId                String                @id @db.Uuid
+  employeeId                String                @id
   nursingQualification      String?
   nursingRegistrationNumber String?               @unique
   experienceYears           Int                   @default(0)
-  availableShifts           ShiftType[]
+  availableShifts           Json? // JSON array of ShiftType values (SQLite has no list columns); null means none
   employee                  Employee              @relation(fields: [employeeId], references: [id])
   wardHistory               NurseWardAssignment[]
 
@@ -357,11 +373,11 @@ model NurseProfile {
 }
 
 model NurseWardAssignment {
-  id       String       @id @default(uuid()) @db.Uuid
-  nurseId  String       @db.Uuid
-  wardId   String       @db.Uuid
-  fromDate DateTime     @db.Date
-  toDate   DateTime?    @db.Date
+  id       String       @id @default(uuid())
+  nurseId  String
+  wardId   String
+  fromDate DateTime
+  toDate   DateTime?
   reason   String?
   nurse    NurseProfile @relation(fields: [nurseId], references: [employeeId])
   ward     Ward         @relation(fields: [wardId], references: [id])
@@ -372,16 +388,16 @@ model NurseWardAssignment {
 }
 
 model EmploymentHistory {
-  id               String              @id @default(uuid()) @db.Uuid
-  employeeId       String              @db.Uuid
+  id               String              @id @default(uuid())
+  employeeId       String
   event            EmploymentEventType
   fromStatus       EmploymentStatus?
   toStatus         EmploymentStatus?
-  fromDepartmentId String?             @db.Uuid
-  toDepartmentId   String?             @db.Uuid
-  effectiveDate    DateTime            @db.Date
+  fromDepartmentId String?
+  toDepartmentId   String?
+  effectiveDate    DateTime
   reason           String?
-  changedById      String?             @db.Uuid
+  changedById      String?
   createdAt        DateTime            @default(now())
   changedBy        UserAccount?        @relation("HistoryChangedBy", fields: [changedById], references: [id], onDelete: Restrict)
   employee         Employee            @relation("HistoryEmployee", fields: [employeeId], references: [id])
@@ -393,15 +409,15 @@ model EmploymentHistory {
 }
 
 model ShiftAssignment {
-  id                 String       @id @default(uuid()) @db.Uuid
-  employeeId         String       @db.Uuid
-  originalEmployeeId String?      @db.Uuid
-  date               DateTime     @db.Date
+  id                 String       @id @default(uuid())
+  employeeId         String
+  originalEmployeeId String?
+  date               DateTime
   shiftType          ShiftType
-  wardId             String?      @db.Uuid
+  wardId             String?
   status             ShiftStatus  @default(SCHEDULED)
   note               String?
-  createdById        String?      @db.Uuid
+  createdById        String?
   createdAt          DateTime     @default(now())
   attendance         Attendance[]
   createdBy          UserAccount? @relation("ShiftCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
@@ -416,13 +432,13 @@ model ShiftAssignment {
 }
 
 model Attendance {
-  id         String           @id @default(uuid()) @db.Uuid
-  employeeId String           @db.Uuid
-  date       DateTime         @db.Date
+  id         String           @id @default(uuid())
+  employeeId String
+  date       DateTime
   checkIn    DateTime?
   checkOut   DateTime?
   status     AttendanceStatus @default(PRESENT)
-  shiftId    String?          @db.Uuid
+  shiftId    String?
   note       String?
   employee   Employee         @relation(fields: [employeeId], references: [id])
   shift      ShiftAssignment? @relation(fields: [shiftId], references: [id], onDelete: Restrict)
@@ -432,14 +448,14 @@ model Attendance {
 }
 
 model LeaveRecord {
-  id          String       @id @default(uuid()) @db.Uuid
-  employeeId  String       @db.Uuid
+  id          String       @id @default(uuid())
+  employeeId  String
   type        LeaveType
-  startDate   DateTime     @db.Date
-  endDate     DateTime     @db.Date
+  startDate   DateTime
+  endDate     DateTime
   reason      String?
   status      LeaveStatus  @default(PENDING)
-  decidedById String?      @db.Uuid
+  decidedById String?
   decidedAt   DateTime?
   createdAt   DateTime     @default(now())
   decidedBy   UserAccount? @relation("LeaveDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict)
@@ -450,13 +466,13 @@ model LeaveRecord {
 }
 
 model PerformanceReview {
-  id           String       @id @default(uuid()) @db.Uuid
-  employeeId   String       @db.Uuid
-  periodStart  DateTime     @db.Date
-  periodEnd    DateTime     @db.Date
-  rating       Decimal      @db.Decimal(3, 1)
+  id           String       @id @default(uuid())
+  employeeId   String
+  periodStart  DateTime
+  periodEnd    DateTime
+  rating       Decimal
   notes        String?
-  reviewedById String?      @db.Uuid
+  reviewedById String?
   createdAt    DateTime     @default(now())
   employee     Employee     @relation("ReviewEmployee", fields: [employeeId], references: [id])
   reviewedBy   UserAccount? @relation("ReviewedBy", fields: [reviewedById], references: [id], onDelete: Restrict)
@@ -466,11 +482,11 @@ model PerformanceReview {
 }
 
 model Patient {
-  id                    String                    @id @default(uuid()) @db.Uuid
+  id                    String                    @id @default(uuid())
   uhid                  String                    @unique
   firstName             String
   lastName              String
-  dateOfBirth           DateTime?                 @db.Date
+  dateOfBirth           DateTime?
   gender                Gender                    @default(UNDISCLOSED)
   bloodGroup            BloodGroup                @default(UNKNOWN)
   phone                 String?
@@ -480,9 +496,9 @@ model Patient {
   emergencyContactPhone String?
   allergies             String?
   status                PatientStatus             @default(OUTPATIENT)
-  primaryDoctorId       String?                   @db.Uuid
+  primaryDoctorId       String?
   archivedAt            DateTime?
-  createdById           String?                   @db.Uuid
+  createdById           String?
   createdAt             DateTime                  @default(now())
   updatedAt             DateTime                  @updatedAt
   admissions            Admission[]
@@ -508,17 +524,19 @@ model Patient {
   @@index([lastName, firstName])
   @@index([phone])
   @@index([status])
+  criticalFlags         PatientCriticalFlag[]
+
   @@map("patients")
 }
 
 model MedicalHistoryEntry {
-  id           String           @id @default(uuid()) @db.Uuid
-  patientId    String           @db.Uuid
+  id           String           @id @default(uuid())
+  patientId    String
   type         HistoryEntryType
   title        String
   description  String?
-  onsetDate    DateTime?        @db.Date
-  recordedById String?          @db.Uuid
+  onsetDate    DateTime?
+  recordedById String?
   createdAt    DateTime         @default(now())
   patient      Patient          @relation(fields: [patientId], references: [id])
   recordedBy   UserAccount?     @relation("HistoryRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict)
@@ -528,11 +546,11 @@ model MedicalHistoryEntry {
 }
 
 model Admission {
-  id                   String                    @id @default(uuid()) @db.Uuid
+  id                   String                    @id @default(uuid())
   admissionNumber      String                    @unique
-  patientId            String                    @db.Uuid
-  admittingDoctorId    String                    @db.Uuid
-  departmentId         String?                   @db.Uuid
+  patientId            String
+  admittingDoctorId    String
+  departmentId         String?
   source               AdmissionSource           @default(OPD)
   reason               String?
   diagnosisOnAdmission String?
@@ -540,7 +558,7 @@ model Admission {
   status               AdmissionStatus           @default(ADMITTED)
   admittedAt           DateTime                  @default(now())
   dischargedAt         DateTime?
-  createdById          String?                   @db.Uuid
+  createdById          String?
   admittingDoctor      DoctorProfile             @relation(fields: [admittingDoctorId], references: [employeeId])
   createdBy            UserAccount?              @relation("AdmissionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   department           Department?               @relation(fields: [departmentId], references: [id], onDelete: Restrict)
@@ -562,14 +580,16 @@ model Admission {
 
   @@index([patientId, admittedAt])
   @@index([status])
+  criticalFlags        PatientCriticalFlag[]
+
   @@map("admissions")
 }
 
 model PatientDoctorAssignment {
-  id          String        @id @default(uuid()) @db.Uuid
-  patientId   String        @db.Uuid
-  admissionId String?       @db.Uuid
-  doctorId    String        @db.Uuid
+  id          String        @id @default(uuid())
+  patientId   String
+  admissionId String?
+  doctorId    String
   fromAt      DateTime      @default(now())
   toAt        DateTime?
   reason      String?
@@ -583,19 +603,19 @@ model PatientDoctorAssignment {
 }
 
 model VitalSign {
-  id              String       @id @default(uuid()) @db.Uuid
-  patientId       String       @db.Uuid
-  admissionId     String?      @db.Uuid
+  id              String       @id @default(uuid())
+  patientId       String
+  admissionId     String?
   recordedAt      DateTime     @default(now())
   pulse           Int?
   systolic        Int?
   diastolic       Int?
   spo2            Int?
-  temperatureC    Decimal?     @db.Decimal(4, 1)
+  temperatureC    Decimal?
   respiratoryRate Int?
-  flags           String[]
+  flags           Json? // JSON array of screening flag names (SQLite has no list columns); null means none
   note            String?
-  recordedById    String?      @db.Uuid
+  recordedById    String?
   admission       Admission?   @relation(fields: [admissionId], references: [id], onDelete: Restrict)
   patient         Patient      @relation(fields: [patientId], references: [id])
   recordedBy      UserAccount? @relation("VitalRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict)
@@ -605,12 +625,12 @@ model VitalSign {
 }
 
 model RecoveryLog {
-  id           String         @id @default(uuid()) @db.Uuid
-  patientId    String         @db.Uuid
-  admissionId  String?        @db.Uuid
+  id           String         @id @default(uuid())
+  patientId    String
+  admissionId  String?
   status       RecoveryStatus
   note         String?
-  recordedById String?        @db.Uuid
+  recordedById String?
   createdAt    DateTime       @default(now())
   admission    Admission?     @relation(fields: [admissionId], references: [id], onDelete: Restrict)
   patient      Patient        @relation(fields: [patientId], references: [id])
@@ -621,9 +641,9 @@ model RecoveryLog {
 }
 
 model NursingNote {
-  id          String    @id @default(uuid()) @db.Uuid
-  admissionId String    @db.Uuid
-  nurseId     String    @db.Uuid
+  id          String    @id @default(uuid())
+  admissionId String
+  nurseId     String
   note        String
   createdAt   DateTime  @default(now())
   admission   Admission @relation(fields: [admissionId], references: [id])
@@ -634,13 +654,13 @@ model NursingNote {
 }
 
 model MedicalReport {
-  id           String       @id @default(uuid()) @db.Uuid
-  patientId    String       @db.Uuid
+  id           String       @id @default(uuid())
+  patientId    String
   type         ReportType   @default(OTHER)
   title        String
-  documentId   String       @db.Uuid
-  labOrderId   String?      @db.Uuid
-  uploadedById String?      @db.Uuid
+  documentId   String
+  labOrderId   String?
+  uploadedById String?
   createdAt    DateTime     @default(now())
   document     Document     @relation(fields: [documentId], references: [id])
   labOrder     LabOrder?    @relation(fields: [labOrderId], references: [id], onDelete: Restrict)
@@ -652,12 +672,12 @@ model MedicalReport {
 }
 
 model Ward {
-  id           String                @id @default(uuid()) @db.Uuid
+  id           String                @id @default(uuid())
   code         String                @unique
   name         String                @unique
   type         WardType
   floor        String?
-  departmentId String?               @db.Uuid
+  departmentId String?
   isActive     Boolean               @default(true)
   beds         Bed[]
   nurses       NurseWardAssignment[]
@@ -668,12 +688,12 @@ model Ward {
 }
 
 model Bed {
-  id          String          @id @default(uuid()) @db.Uuid
-  wardId      String          @db.Uuid
+  id          String          @id @default(uuid())
+  wardId      String
   bedNumber   String
   roomNumber  String?
   status      BedStatus       @default(AVAILABLE)
-  dailyRate   Decimal         @default(0) @db.Decimal(12, 2)
+  dailyRate   Decimal         @default(0)
   isActive    Boolean         @default(true)
   allocations BedAllocation[]
   statusLog   BedStatusLog[]
@@ -685,13 +705,13 @@ model Bed {
 }
 
 model BedAllocation {
-  id             String        @id @default(uuid()) @db.Uuid
-  admissionId    String        @db.Uuid
-  bedId          String        @db.Uuid
+  id             String        @id @default(uuid())
+  admissionId    String
+  bedId          String
   fromAt         DateTime      @default(now())
   toAt           DateTime?
   transferReason String?
-  allocatedById  String?       @db.Uuid
+  allocatedById  String?
   admission      Admission     @relation(fields: [admissionId], references: [id])
   allocatedBy    UserAccount?  @relation("BedAllocatedBy", fields: [allocatedById], references: [id], onDelete: Restrict)
   bed            Bed           @relation(fields: [bedId], references: [id])
@@ -703,11 +723,11 @@ model BedAllocation {
 }
 
 model BedStatusLog {
-  id          String       @id @default(uuid()) @db.Uuid
-  bedId       String       @db.Uuid
+  id          String       @id @default(uuid())
+  bedId       String
   fromStatus  BedStatus?
   toStatus    BedStatus
-  changedById String?      @db.Uuid
+  changedById String?
   createdAt   DateTime     @default(now())
   bed         Bed          @relation(fields: [bedId], references: [id])
   changedBy   UserAccount? @relation("BedStatusChangedBy", fields: [changedById], references: [id], onDelete: Restrict)
@@ -717,12 +737,12 @@ model BedStatusLog {
 }
 
 model Appointment {
-  id                String                     @id @default(uuid()) @db.Uuid
+  id                String                     @id @default(uuid())
   appointmentNumber String                     @unique
-  patientId         String                     @db.Uuid
-  doctorId          String                     @db.Uuid
-  originalDoctorId  String?                    @db.Uuid
-  departmentId      String?                    @db.Uuid
+  patientId         String
+  doctorId          String
+  originalDoctorId  String?
+  departmentId      String?
   type              AppointmentType            @default(CONSULTATION)
   status            AppointmentStatus          @default(SCHEDULED)
   scheduledStart    DateTime
@@ -730,10 +750,10 @@ model Appointment {
   tokenNumber       Int?
   reason            String?
   notes             String?
-  rescheduledFromId String?                    @unique @db.Uuid
+  rescheduledFromId String?                    @unique
   cancelledAt       DateTime?
   cancelReason      String?
-  createdById       String?                    @db.Uuid
+  createdById       String?
   createdAt         DateTime                   @default(now())
   updatedAt         DateTime                   @updatedAt
   reminders         AppointmentReminder[]
@@ -758,12 +778,12 @@ model Appointment {
 }
 
 model AppointmentStatusHistory {
-  id            String             @id @default(uuid()) @db.Uuid
-  appointmentId String             @db.Uuid
+  id            String             @id @default(uuid())
+  appointmentId String
   fromStatus    AppointmentStatus?
   toStatus      AppointmentStatus
   reason        String?
-  changedById   String?            @db.Uuid
+  changedById   String?
   createdAt     DateTime           @default(now())
   appointment   Appointment        @relation(fields: [appointmentId], references: [id])
   changedBy     UserAccount?       @relation("ApptStatusChangedBy", fields: [changedById], references: [id], onDelete: Restrict)
@@ -773,8 +793,8 @@ model AppointmentStatusHistory {
 }
 
 model AppointmentReminder {
-  id            String          @id @default(uuid()) @db.Uuid
-  appointmentId String          @db.Uuid
+  id            String          @id @default(uuid())
+  appointmentId String
   channel       ReminderChannel
   sendAt        DateTime
   sentAt        DateTime?
@@ -787,20 +807,20 @@ model AppointmentReminder {
 }
 
 model Prescription {
-  id                 String             @id @default(uuid()) @db.Uuid
+  id                 String             @id @default(uuid())
   prescriptionNumber String             @unique
-  patientId          String             @db.Uuid
-  doctorId           String             @db.Uuid
+  patientId          String
+  doctorId           String
   doctorName         String
   doctorRegNo        String
-  appointmentId      String?            @db.Uuid
-  admissionId        String?            @db.Uuid
+  appointmentId      String?
+  admissionId        String?
   diagnosis          String?
   notes              String?
-  followUpDate       DateTime?          @db.Date
+  followUpDate       DateTime?
   status             PrescriptionStatus @default(ISSUED)
   issuedAt           DateTime           @default(now())
-  pdfDocumentId      String?            @db.Uuid
+  pdfDocumentId      String?
   pdfDocument        Document?          @relation("PrescriptionPdf", fields: [pdfDocumentId], references: [id], onDelete: Restrict)
   sales              PharmacySale[]
   items              PrescriptionItem[]
@@ -815,9 +835,9 @@ model Prescription {
 }
 
 model PrescriptionItem {
-  id             String             @id @default(uuid()) @db.Uuid
-  prescriptionId String             @db.Uuid
-  medicineId     String             @db.Uuid
+  id             String             @id @default(uuid())
+  prescriptionId String
+  medicineId     String
   dosage         String
   frequency      String
   durationDays   Int
@@ -833,7 +853,7 @@ model PrescriptionItem {
 }
 
 model Supplier {
-  id             String          @id @default(uuid()) @db.Uuid
+  id             String          @id @default(uuid())
   name           String          @unique
   contact        String?
   phone          String?
@@ -851,7 +871,7 @@ model Supplier {
 }
 
 model MedicineCategory {
-  id        String     @id @default(uuid()) @db.Uuid
+  id        String     @id @default(uuid())
   name      String     @unique
   medicines Medicine[]
 
@@ -859,14 +879,14 @@ model MedicineCategory {
 }
 
 model Medicine {
-  id                String              @id @default(uuid()) @db.Uuid
+  id                String              @id @default(uuid())
   name              String
   genericName       String?
   strength          String?
   form              MedicineForm        @default(TABLET)
-  categoryId        String?             @db.Uuid
+  categoryId        String?
   manufacturer      String?
-  sellingPrice      Decimal             @default(0) @db.Decimal(12, 2)
+  sellingPrice      Decimal             @default(0)
   reorderLevel      Int?
   goodLevel         Int?
   isActive          Boolean             @default(true)
@@ -882,13 +902,13 @@ model Medicine {
 }
 
 model MedicineBatch {
-  id            String             @id @default(uuid()) @db.Uuid
-  medicineId    String             @db.Uuid
+  id            String             @id @default(uuid())
+  medicineId    String
   batchNumber   String
-  expiryDate    DateTime           @db.Date
+  expiryDate    DateTime
   quantity      Int                @default(0)
-  purchasePrice Decimal            @default(0) @db.Decimal(12, 2)
-  supplierId    String?            @db.Uuid
+  purchasePrice Decimal            @default(0)
+  supplierId    String?
   receivedAt    DateTime           @default(now())
   medicine      Medicine           @relation(fields: [medicineId], references: [id])
   supplier      Supplier?          @relation(fields: [supplierId], references: [id], onDelete: Restrict)
@@ -901,12 +921,12 @@ model MedicineBatch {
 }
 
 model PharmacySale {
-  id             String             @id @default(uuid()) @db.Uuid
+  id             String             @id @default(uuid())
   saleNumber     String             @unique
-  patientId      String?            @db.Uuid
-  prescriptionId String?            @db.Uuid
-  soldById       String?            @db.Uuid
-  total          Decimal            @default(0) @db.Decimal(12, 2)
+  patientId      String?
+  prescriptionId String?
+  soldById       String?
+  total          Decimal            @default(0)
   createdAt      DateTime           @default(now())
   invoiceLines   InvoiceLine[]
   items          PharmacySaleItem[]
@@ -920,12 +940,12 @@ model PharmacySale {
 }
 
 model PharmacySaleItem {
-  id                 String            @id @default(uuid()) @db.Uuid
-  saleId             String            @db.Uuid
-  batchId            String            @db.Uuid
-  prescriptionItemId String?           @db.Uuid
+  id                 String            @id @default(uuid())
+  saleId             String
+  batchId            String
+  prescriptionItemId String?
   quantity           Int
-  unitPrice          Decimal           @db.Decimal(12, 2)
+  unitPrice          Decimal
   batch              MedicineBatch     @relation(fields: [batchId], references: [id])
   prescriptionItem   PrescriptionItem? @relation(fields: [prescriptionItemId], references: [id], onDelete: Restrict)
   sale               PharmacySale      @relation(fields: [saleId], references: [id])
@@ -935,7 +955,7 @@ model PharmacySaleItem {
 }
 
 model InventoryItem {
-  id            String              @id @default(uuid()) @db.Uuid
+  id            String              @id @default(uuid())
   sku           String              @unique
   name          String
   category      InventoryCategory
@@ -945,7 +965,7 @@ model InventoryItem {
   location      String?
   isAsset       Boolean             @default(false)
   assetTag      String?             @unique
-  supplierId    String?             @db.Uuid
+  supplierId    String?
   isActive      Boolean             @default(true)
   supplier      Supplier?           @relation(fields: [supplierId], references: [id], onDelete: Restrict)
   purchaseItems PurchaseOrderItem[]
@@ -956,14 +976,14 @@ model InventoryItem {
 }
 
 model PurchaseOrder {
-  id          String              @id @default(uuid()) @db.Uuid
+  id          String              @id @default(uuid())
   poNumber    String              @unique
-  supplierId  String              @db.Uuid
+  supplierId  String
   status      PurchaseOrderStatus @default(DRAFT)
   orderedAt   DateTime?
   receivedAt  DateTime?
   notes       String?
-  createdById String?             @db.Uuid
+  createdById String?
   createdAt   DateTime            @default(now())
   expenses    Expense[]
   items       PurchaseOrderItem[]
@@ -975,13 +995,13 @@ model PurchaseOrder {
 }
 
 model PurchaseOrderItem {
-  id               String         @id @default(uuid()) @db.Uuid
-  purchaseOrderId  String         @db.Uuid
-  medicineId       String?        @db.Uuid
-  inventoryItemId  String?        @db.Uuid
+  id               String         @id @default(uuid())
+  purchaseOrderId  String
+  medicineId       String?
+  inventoryItemId  String?
   quantityOrdered  Int
   quantityReceived Int            @default(0)
-  unitCost         Decimal        @db.Decimal(12, 2)
+  unitCost         Decimal
   inventoryItem    InventoryItem? @relation(fields: [inventoryItemId], references: [id], onDelete: Restrict)
   medicine         Medicine?      @relation(fields: [medicineId], references: [id], onDelete: Restrict)
   purchaseOrder    PurchaseOrder  @relation(fields: [purchaseOrderId], references: [id])
@@ -991,17 +1011,17 @@ model PurchaseOrderItem {
 }
 
 model StockMovement {
-  id              String            @id @default(uuid()) @db.Uuid
+  id              String            @id @default(uuid())
   itemType        StockItemType
-  medicineBatchId String?           @db.Uuid
-  inventoryItemId String?           @db.Uuid
+  medicineBatchId String?
+  inventoryItemId String?
   type            StockMovementType
   quantityChange  Int
   balanceAfter    Int
   referenceType   String?
   referenceId     String?
   reason          String?
-  createdById     String?           @db.Uuid
+  createdById     String?
   createdAt       DateTime          @default(now())
   createdBy       UserAccount?      @relation("StockMovedBy", fields: [createdById], references: [id], onDelete: Restrict)
   inventoryItem   InventoryItem?    @relation(fields: [inventoryItemId], references: [id], onDelete: Restrict)
@@ -1013,7 +1033,7 @@ model StockMovement {
 }
 
 model LabTestCategory {
-  id    String    @id @default(uuid()) @db.Uuid
+  id    String    @id @default(uuid())
   name  String    @unique
   tests LabTest[]
 
@@ -1021,11 +1041,11 @@ model LabTestCategory {
 }
 
 model LabTest {
-  id              String          @id @default(uuid()) @db.Uuid
+  id              String          @id @default(uuid())
   code            String          @unique
   name            String
-  categoryId      String          @db.Uuid
-  price           Decimal         @default(0) @db.Decimal(12, 2)
+  categoryId      String
+  price           Decimal         @default(0)
   sampleType      String?
   unit            String?
   referenceRange  String?
@@ -1038,13 +1058,13 @@ model LabTest {
 }
 
 model LabOrder {
-  id            String          @id @default(uuid()) @db.Uuid
+  id            String          @id @default(uuid())
   orderNumber   String          @unique
-  patientId     String          @db.Uuid
-  orderedById   String?         @db.Uuid
-  appointmentId String?         @db.Uuid
-  admissionId   String?         @db.Uuid
-  technicianId  String?         @db.Uuid
+  patientId     String
+  orderedById   String?
+  appointmentId String?
+  admissionId   String?
+  technicianId  String?
   priority      LabPriority     @default(ROUTINE)
   status        LabOrderStatus  @default(ORDERED)
   orderedAt     DateTime        @default(now())
@@ -1065,10 +1085,10 @@ model LabOrder {
 }
 
 model LabOrderItem {
-  id           String         @id @default(uuid()) @db.Uuid
-  orderId      String         @db.Uuid
-  testId       String         @db.Uuid
-  price        Decimal        @db.Decimal(12, 2)
+  id           String         @id @default(uuid())
+  orderId      String
+  testId       String
+  price        Decimal
   status       LabOrderStatus @default(ORDERED)
   invoiceLines InvoiceLine[]
   order        LabOrder       @relation(fields: [orderId], references: [id])
@@ -1080,12 +1100,12 @@ model LabOrderItem {
 }
 
 model LabSample {
-  id            String    @id @default(uuid()) @db.Uuid
-  orderId       String    @db.Uuid
+  id            String    @id @default(uuid())
+  orderId       String
   barcode       String    @unique
   sampleType    String
   collectedAt   DateTime  @default(now())
-  collectedById String?   @db.Uuid
+  collectedById String?
   collectedBy   Employee? @relation(fields: [collectedById], references: [id], onDelete: Restrict)
   order         LabOrder  @relation(fields: [orderId], references: [id])
 
@@ -1093,15 +1113,15 @@ model LabSample {
 }
 
 model LabResult {
-  id             String       @id @default(uuid()) @db.Uuid
-  orderItemId    String       @unique @db.Uuid
+  id             String       @id @default(uuid())
+  orderItemId    String       @unique
   value          String
   unit           String?
   referenceRange String?
   flag           ResultFlag   @default(NORMAL)
   remarks        String?
-  enteredById    String?      @db.Uuid
-  verifiedById   String?      @db.Uuid
+  enteredById    String?
+  verifiedById   String?
   resultAt       DateTime     @default(now())
   verifiedAt     DateTime?
   enteredBy      UserAccount? @relation("LabEnteredBy", fields: [enteredById], references: [id], onDelete: Restrict)
@@ -1112,21 +1132,21 @@ model LabResult {
 }
 
 model Invoice {
-  id            String           @id @default(uuid()) @db.Uuid
+  id            String           @id @default(uuid())
   invoiceNumber String           @unique
-  patientId     String           @db.Uuid
-  admissionId   String?          @db.Uuid
-  appointmentId String?          @db.Uuid
+  patientId     String
+  admissionId   String?
+  appointmentId String?
   status        InvoiceStatus    @default(DRAFT)
-  subtotal      Decimal          @default(0) @db.Decimal(12, 2)
-  discount      Decimal          @default(0) @db.Decimal(12, 2)
-  tax           Decimal          @default(0) @db.Decimal(12, 2)
-  total         Decimal          @default(0) @db.Decimal(12, 2)
-  amountPaid    Decimal          @default(0) @db.Decimal(12, 2)
+  subtotal      Decimal          @default(0)
+  discount      Decimal          @default(0)
+  tax           Decimal          @default(0)
+  total         Decimal          @default(0)
+  amountPaid    Decimal          @default(0)
   issuedAt      DateTime?
-  dueDate       DateTime?        @db.Date
+  dueDate       DateTime?
   cancelReason  String?
-  createdById   String?          @db.Uuid
+  createdById   String?
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
   claims        InsuranceClaim[]
@@ -1144,18 +1164,18 @@ model Invoice {
 }
 
 model InvoiceLine {
-  id              String         @id @default(uuid()) @db.Uuid
-  invoiceId       String         @db.Uuid
+  id              String         @id @default(uuid())
+  invoiceId       String
   category        ChargeCategory
   description     String
   quantity        Int            @default(1)
-  unitPrice       Decimal        @db.Decimal(12, 2)
-  amount          Decimal        @db.Decimal(12, 2)
-  appointmentId   String?        @db.Uuid
-  labOrderItemId  String?        @db.Uuid
-  pharmacySaleId  String?        @db.Uuid
-  bedAllocationId String?        @db.Uuid
-  ambulanceTripId String?        @db.Uuid
+  unitPrice       Decimal
+  amount          Decimal
+  appointmentId   String?
+  labOrderItemId  String?
+  pharmacySaleId  String?
+  bedAllocationId String?
+  ambulanceTripId String?
   ambulanceTrip   AmbulanceTrip? @relation(fields: [ambulanceTripId], references: [id], onDelete: Restrict)
   appointment     Appointment?   @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
   bedAllocation   BedAllocation? @relation(fields: [bedAllocationId], references: [id], onDelete: Restrict)
@@ -1168,15 +1188,15 @@ model InvoiceLine {
 }
 
 model Payment {
-  id            String        @id @default(uuid()) @db.Uuid
+  id            String        @id @default(uuid())
   receiptNumber String        @unique
-  invoiceId     String        @db.Uuid
-  amount        Decimal       @db.Decimal(12, 2)
+  invoiceId     String
+  amount        Decimal
   method        PaymentMethod
   status        PaymentStatus @default(COMPLETED)
   reference     String?
   paidAt        DateTime      @default(now())
-  receivedById  String?       @db.Uuid
+  receivedById  String?
   invoice       Invoice       @relation(fields: [invoiceId], references: [id])
   receivedBy    UserAccount?  @relation("PaymentReceivedBy", fields: [receivedById], references: [id], onDelete: Restrict)
   refunds       Refund[]
@@ -1187,15 +1207,15 @@ model Payment {
 }
 
 model Refund {
-  id            String       @id @default(uuid()) @db.Uuid
+  id            String       @id @default(uuid())
   refundNumber  String       @unique
-  paymentId     String       @db.Uuid
-  invoiceId     String       @db.Uuid
-  amount        Decimal      @db.Decimal(12, 2)
+  paymentId     String
+  invoiceId     String
+  amount        Decimal
   reason        String
   status        RefundStatus @default(REQUESTED)
-  requestedById String?      @db.Uuid
-  approvedById  String?      @db.Uuid
+  requestedById String?
+  approvedById  String?
   processedAt   DateTime?
   createdAt     DateTime     @default(now())
   approvedBy    UserAccount? @relation("RefundApprovedBy", fields: [approvedById], references: [id], onDelete: Restrict)
@@ -1208,15 +1228,15 @@ model Refund {
 }
 
 model Expense {
-  id              String          @id @default(uuid()) @db.Uuid
+  id              String          @id @default(uuid())
   category        ExpenseCategory
   description     String
-  amount          Decimal         @db.Decimal(12, 2)
-  expenseDate     DateTime        @db.Date
-  departmentId    String?         @db.Uuid
-  supplierId      String?         @db.Uuid
-  purchaseOrderId String?         @db.Uuid
-  recordedById    String?         @db.Uuid
+  amount          Decimal
+  expenseDate     DateTime
+  departmentId    String?
+  supplierId      String?
+  purchaseOrderId String?
+  recordedById    String?
   department      Department?     @relation(fields: [departmentId], references: [id], onDelete: Restrict)
   purchaseOrder   PurchaseOrder?  @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
   recordedBy      UserAccount?    @relation("ExpenseRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict)
@@ -1228,7 +1248,7 @@ model Expense {
 }
 
 model InsuranceProvider {
-  id             String             @id @default(uuid()) @db.Uuid
+  id             String             @id @default(uuid())
   name           String             @unique
   code           String?            @unique
   phone          String?
@@ -1244,20 +1264,20 @@ model InsuranceProvider {
 }
 
 model PatientInsurance {
-  id                String                  @id @default(uuid()) @db.Uuid
-  patientId         String                  @db.Uuid
-  providerId        String                  @db.Uuid
+  id                String                  @id @default(uuid())
+  patientId         String
+  providerId        String
   policyNumber      String
   memberId          String?
   planName          String?
-  coverageLimit     Decimal?                @db.Decimal(12, 2)
-  validFrom         DateTime?               @db.Date
-  validTo           DateTime?               @db.Date
+  coverageLimit     Decimal?
+  validFrom         DateTime?
+  validTo           DateTime?
   isPrimary         Boolean                 @default(true)
   isActive          Boolean                 @default(true)
   policyholderName  String?
   relationship      String?
-  sumInsured        Decimal?                @db.Decimal(12, 2)
+  sumInsured        Decimal?
   status            PolicyStatus            @default(ACTIVE)
   createdAt         DateTime                @default(now())
   updatedAt         DateTime                @default(now()) @updatedAt
@@ -1274,23 +1294,23 @@ model PatientInsurance {
 }
 
 model InsuranceClaim {
-  id                  String                @id @default(uuid()) @db.Uuid
+  id                  String                @id @default(uuid())
   claimNumber         String                @unique
-  patientInsuranceId  String                @db.Uuid
-  invoiceId           String                @db.Uuid
-  admissionId         String?               @db.Uuid
-  claimedAmount       Decimal               @db.Decimal(12, 2)
-  approvedAmount      Decimal?              @db.Decimal(12, 2)
+  patientInsuranceId  String
+  invoiceId           String
+  admissionId         String?
+  claimedAmount       Decimal
+  approvedAmount      Decimal?
   status              ClaimStatus           @default(DRAFT)
   submittedAt         DateTime?
   decidedAt           DateTime?
   rejectionReason     String?
   settlementReference String?
   settledAt           DateTime?
-  amountReceived      Decimal               @default(0) @db.Decimal(12, 2)
-  preAuthorizationId  String?               @db.Uuid
+  amountReceived      Decimal               @default(0)
+  preAuthorizationId  String?
   notes               String?
-  createdById         String?               @db.Uuid
+  createdById         String?
   createdAt           DateTime              @default(now())
   updatedAt           DateTime              @default(now()) @updatedAt
   preAuthorization    PreAuthorization?     @relation(fields: [preAuthorizationId], references: [id], onDelete: Restrict)
@@ -1307,11 +1327,11 @@ model InsuranceClaim {
 }
 
 model InsuranceClaimEvent {
-  id        String         @id @default(uuid()) @db.Uuid
-  claimId   String         @db.Uuid
+  id        String         @id @default(uuid())
+  claimId   String
   status    ClaimStatus
   note      String?
-  byId      String?        @db.Uuid
+  byId      String?
   createdAt DateTime       @default(now())
   by        UserAccount?   @relation("ClaimEventBy", fields: [byId], references: [id], onDelete: Restrict)
   claim     InsuranceClaim @relation(fields: [claimId], references: [id])
@@ -1321,20 +1341,20 @@ model InsuranceClaimEvent {
 }
 
 model EmergencyCase {
-  id               String          @id @default(uuid()) @db.Uuid
+  id               String          @id @default(uuid())
   caseNumber       String          @unique
-  patientId        String?         @db.Uuid
+  patientId        String?
   temporaryName    String?
   triage           TriageLevel
   arrivalMode      ArrivalMode     @default(WALK_IN)
   chiefComplaint   String
   status           EmergencyStatus @default(WAITING)
-  assignedDoctorId String?         @db.Uuid
+  assignedDoctorId String?
   treatmentNotes   String?
-  admissionId      String?         @unique @db.Uuid
+  admissionId      String?         @unique
   arrivedAt        DateTime        @default(now())
   closedAt         DateTime?
-  createdById      String?         @db.Uuid
+  createdById      String?
   trips            AmbulanceTrip[]
   admission        Admission?      @relation(fields: [admissionId], references: [id], onDelete: Restrict)
   assignedDoctor   DoctorProfile?  @relation(fields: [assignedDoctorId], references: [employeeId], onDelete: Restrict)
@@ -1347,12 +1367,12 @@ model EmergencyCase {
 }
 
 model Ambulance {
-  id              String          @id @default(uuid()) @db.Uuid
+  id              String          @id @default(uuid())
   vehicleNumber   String          @unique
   type            AmbulanceType   @default(BASIC)
   model           String?
   status          AmbulanceStatus @default(AVAILABLE)
-  defaultDriverId String?         @db.Uuid
+  defaultDriverId String?
   isActive        Boolean         @default(true)
   trips           AmbulanceTrip[]
   defaultDriver   Employee?       @relation(fields: [defaultDriverId], references: [id], onDelete: Restrict)
@@ -1361,20 +1381,20 @@ model Ambulance {
 }
 
 model AmbulanceTrip {
-  id              String         @id @default(uuid()) @db.Uuid
+  id              String         @id @default(uuid())
   tripNumber      String         @unique
-  ambulanceId     String         @db.Uuid
-  driverId        String         @db.Uuid
-  emergencyCaseId String?        @db.Uuid
-  patientId       String?        @db.Uuid
+  ambulanceId     String
+  driverId        String
+  emergencyCaseId String?
+  patientId       String?
   pickupLocation  String
   dropLocation    String?
   status          TripStatus     @default(DISPATCHED)
   dispatchedAt    DateTime       @default(now())
   arrivedAt       DateTime?
   completedAt     DateTime?
-  distanceKm      Decimal?       @db.Decimal(6, 1)
-  charge          Decimal        @default(0) @db.Decimal(12, 2)
+  distanceKm      Decimal?
+  charge          Decimal        @default(0)
   ambulance       Ambulance      @relation(fields: [ambulanceId], references: [id])
   driver          Employee       @relation(fields: [driverId], references: [id])
   emergencyCase   EmergencyCase? @relation(fields: [emergencyCaseId], references: [id], onDelete: Restrict)
@@ -1386,21 +1406,21 @@ model AmbulanceTrip {
 }
 
 model DischargeSummary {
-  id                   String             @id @default(uuid()) @db.Uuid
-  admissionId          String             @unique @db.Uuid
+  id                   String             @id @default(uuid())
+  admissionId          String             @unique
   finalDiagnosis       String
   treatmentSummary     String
   proceduresPerformed  String?
   conditionAtDischarge DischargeCondition
   medicinesAdvised     String?
   followUpInstructions String?
-  followUpDate         DateTime?          @db.Date
+  followUpDate         DateTime?
   notes                String?
-  dischargingDoctorId  String             @db.Uuid
+  dischargingDoctorId  String
   doctorName           String
   doctorRegNo          String
   createdAt            DateTime           @default(now())
-  pdfDocumentId        String?            @db.Uuid
+  pdfDocumentId        String?
   pdfDocument          Document?          @relation("DischargePdf", fields: [pdfDocumentId], references: [id], onDelete: Restrict)
   admission            Admission          @relation(fields: [admissionId], references: [id])
   dischargingDoctor    DoctorProfile      @relation(fields: [dischargingDoctorId], references: [employeeId])
@@ -1409,12 +1429,12 @@ model DischargeSummary {
 }
 
 model Feedback {
-  id              String           @id @default(uuid()) @db.Uuid
-  patientId       String?          @db.Uuid
-  admissionId     String?          @db.Uuid
-  appointmentId   String?          @db.Uuid
-  doctorId        String?          @db.Uuid
-  departmentId    String?          @db.Uuid
+  id              String           @id @default(uuid())
+  patientId       String?
+  admissionId     String?
+  appointmentId   String?
+  doctorId        String?
+  departmentId    String?
   category        FeedbackCategory
   rating          Int
   comment         String?
@@ -1435,7 +1455,7 @@ model Feedback {
 }
 
 model Notification {
-  id         String                  @id @default(uuid()) @db.Uuid
+  id         String                  @id @default(uuid())
   type       NotificationType
   severity   Severity                @default(INFO)
   title      String
@@ -1451,8 +1471,8 @@ model Notification {
 }
 
 model NotificationRecipient {
-  notificationId String       @db.Uuid
-  userId         String       @db.Uuid
+  notificationId String
+  userId         String
   readAt         DateTime?
   notification   Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
   user           UserAccount  @relation("NotificationUser", fields: [userId], references: [id], onDelete: Cascade)
@@ -1463,8 +1483,8 @@ model NotificationRecipient {
 }
 
 model MessageLog {
-  id             String          @id @default(uuid()) @db.Uuid
-  notificationId String?         @db.Uuid
+  id             String          @id @default(uuid())
+  notificationId String?
   channel        ReminderChannel
   recipient      String
   body           String
@@ -1489,6 +1509,7 @@ enum RoleKey {
   ACCOUNTANT
   HR_MANAGER
   PATIENT
+  HOUSEKEEPING
 }
 
 enum PermissionScope {
@@ -1930,6 +1951,9 @@ enum DocumentCategory {
   INSURANCE_APPROVAL
   INSURANCE_CLAIM
   CONSENT_FORM
+  SCAN_REPORT
+  DIAGNOSIS_REPORT
+  MEDICAL_CERTIFICATE
 }
 
 enum DocumentStatus {
@@ -1967,17 +1991,21 @@ enum PreAuthStatus {
 // A stored file attached to a patient (and optionally to an admission, policy,
 // pre-authorization or claim). The file itself is described by Document.
 model PatientDocument {
-  id                 String            @id @default(uuid()) @db.Uuid
-  patientId          String            @db.Uuid
-  documentId         String            @unique @db.Uuid
+  id                 String            @id @default(uuid())
+  patientId          String
+  documentId         String            @unique
   title              String
   description        String?
-  admissionId        String?           @db.Uuid
-  patientInsuranceId String?           @db.Uuid
-  preAuthorizationId String?           @db.Uuid
-  claimId            String?           @db.Uuid
+  admissionId        String?
+  patientInsuranceId String?
+  preAuthorizationId String?
+  claimId            String?
   createdAt          DateTime          @default(now())
   updatedAt          DateTime          @default(now()) @updatedAt
+  version            Int               @default(1)
+  replacesDocumentId String?
+  supersededAt       DateTime?
+  replaceReason      String?
   admission          Admission?        @relation(fields: [admissionId], references: [id], onDelete: Restrict)
   claim              InsuranceClaim?   @relation(fields: [claimId], references: [id], onDelete: Restrict)
   document           Document          @relation(fields: [documentId], references: [id], onDelete: Restrict)
@@ -1985,7 +2013,10 @@ model PatientDocument {
   patientInsurance   PatientInsurance? @relation(fields: [patientInsuranceId], references: [id], onDelete: Restrict)
   preAuthorization   PreAuthorization? @relation(fields: [preAuthorizationId], references: [id], onDelete: Restrict)
 
+  replaces           Document?         @relation("DocumentReplaces", fields: [replacesDocumentId], references: [id], onDelete: Restrict)
+
   @@index([patientId, createdAt])
+  @@index([patientId, supersededAt])
   @@index([admissionId])
   @@index([claimId])
   @@index([patientInsuranceId])
@@ -1995,13 +2026,13 @@ model PatientDocument {
 
 // A staff member's record of checking a policy. This is NOT a live insurer check.
 model InsuranceVerification {
-  id                 String           @id @default(uuid()) @db.Uuid
-  patientInsuranceId String           @db.Uuid
+  id                 String           @id @default(uuid())
+  patientInsuranceId String
   isPolicyValid      Boolean
   coverageAvailable  Boolean
   isEligible         Boolean
   notes              String?
-  verifiedById       String?          @db.Uuid
+  verifiedById       String?
   verifiedAt         DateTime         @default(now())
   patientInsurance   PatientInsurance @relation(fields: [patientInsuranceId], references: [id], onDelete: Restrict)
   verifiedBy         UserAccount?     @relation("VerificationBy", fields: [verifiedById], references: [id], onDelete: Restrict)
@@ -2011,21 +2042,21 @@ model InsuranceVerification {
 }
 
 model PreAuthorization {
-  id                     String            @id @default(uuid()) @db.Uuid
+  id                     String            @id @default(uuid())
   preAuthNumber          String            @unique
-  patientId              String            @db.Uuid
-  patientInsuranceId     String            @db.Uuid
-  admissionId            String?           @db.Uuid
+  patientId              String
+  patientInsuranceId     String
+  admissionId            String?
   requestedTreatment     String
-  estimatedCost          Decimal           @db.Decimal(12, 2)
-  requestedAmount        Decimal           @db.Decimal(12, 2)
-  approvedAmount         Decimal?          @db.Decimal(12, 2)
+  estimatedCost          Decimal
+  requestedAmount        Decimal
+  approvedAmount         Decimal?
   status                 PreAuthStatus     @default(DRAFT)
   authorizationReference String?
   requestedAt            DateTime          @default(now())
   decidedAt              DateTime?
   decisionNotes          String?
-  createdById            String?           @db.Uuid
+  createdById            String?
   createdAt              DateTime          @default(now())
   updatedAt              DateTime          @default(now()) @updatedAt
   admission              Admission?        @relation(fields: [admissionId], references: [id], onDelete: Restrict)
@@ -2043,11 +2074,11 @@ model PreAuthorization {
 }
 
 model PreAuthEvent {
-  id        String           @id @default(uuid()) @db.Uuid
-  preAuthId String           @db.Uuid
+  id        String           @id @default(uuid())
+  preAuthId String
   status    PreAuthStatus
   note      String?
-  byId      String?          @db.Uuid
+  byId      String?
   createdAt DateTime         @default(now())
   by        UserAccount?     @relation("PreAuthEventBy", fields: [byId], references: [id], onDelete: Restrict)
   preAuth   PreAuthorization @relation(fields: [preAuthId], references: [id], onDelete: Restrict)
@@ -2059,15 +2090,15 @@ model PreAuthEvent {
 // Money received from an insurer against a claim. Each receipt is also recorded
 // as an INSURANCE payment on the invoice (paymentId).
 model InsuranceSettlement {
-  id                   String         @id @default(uuid()) @db.Uuid
-  claimId              String         @db.Uuid
-  amount               Decimal        @db.Decimal(12, 2)
+  id                   String         @id @default(uuid())
+  claimId              String
+  amount               Decimal
   receivedAt           DateTime       @default(now())
   transactionReference String
   paymentMode          String?
   details              String?
-  paymentId            String?        @db.Uuid
-  recordedById         String?        @db.Uuid
+  paymentId            String?
+  recordedById         String?
   createdAt            DateTime       @default(now())
   claim                InsuranceClaim @relation(fields: [claimId], references: [id], onDelete: Restrict)
   recordedBy           UserAccount?   @relation("SettlementRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict)
@@ -2079,8 +2110,8 @@ model InsuranceSettlement {
 
 // Single-use password reset links. Only a hash of the token is stored, never the token.
 model PasswordResetToken {
-  id          String      @id @default(uuid()) @db.Uuid
-  userId      String      @db.Uuid
+  id          String      @id @default(uuid())
+  userId      String
   tokenHash   String      @unique
   expiresAt   DateTime
   usedAt      DateTime?
@@ -2092,4 +2123,68 @@ model PasswordResetToken {
   @@index([userId, createdAt])
   @@index([expiresAt])
   @@map("password_reset_tokens")
+}
+
+// ---- Migration A (proposed): critical patients and SMS alerts -------------------------------------------
+
+enum SmsStatus {
+  PENDING
+  SENT
+  DELIVERED
+  FAILED
+  NOT_CONFIGURED
+  NO_MOBILE
+}
+
+// A patient marked Critical during an admission. At most one open (unresolved) flag per admission.
+// Flags are never deleted: a resolved flag is the history.
+model PatientCriticalFlag {
+  id               String         @id @default(uuid())
+  patientId        String
+  admissionId      String
+  assignedDoctorId String
+  condition        String
+  severity         Severity       @default(CRITICAL)
+  markedById       String
+  markedAt         DateTime       @default(now())
+  resolvedById     String?
+  resolvedAt       DateTime?
+  resolutionNote   String?
+  patient          Patient        @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  admission        Admission      @relation(fields: [admissionId], references: [id], onDelete: Restrict)
+  assignedDoctor   DoctorProfile  @relation("CriticalFlagDoctor", fields: [assignedDoctorId], references: [employeeId], onDelete: Restrict)
+  markedBy         UserAccount    @relation("CriticalFlagMarkedBy", fields: [markedById], references: [id], onDelete: Restrict)
+  resolvedBy       UserAccount?   @relation("CriticalFlagResolvedBy", fields: [resolvedById], references: [id], onDelete: Restrict)
+  smsDeliveries    SmsDelivery[]
+
+  @@index([assignedDoctorId, resolvedAt])
+  @@index([patientId])
+  @@index([admissionId])
+  @@map("patient_critical_flags")
+}
+
+// One SMS to one doctor about one flag. The full phone number is not stored here (it is read from the employee
+// record when the message is sent); only a masked form is kept for display.
+model SmsDelivery {
+  id                String              @id @default(uuid())
+  criticalFlagId    String
+  doctorId          String
+  toMasked          String
+  template          String
+  status            SmsStatus           @default(PENDING)
+  attempts          Int                 @default(0)
+  nextRetryAt       DateTime?
+  lastError         String?
+  providerMessageId String?
+  idempotencyKey    String              @unique
+  createdAt         DateTime            @default(now())
+  sentAt            DateTime?
+  deliveredAt       DateTime?
+  updatedAt         DateTime            @updatedAt
+  criticalFlag      PatientCriticalFlag @relation(fields: [criticalFlagId], references: [id], onDelete: Restrict)
+  doctor            DoctorProfile       @relation(fields: [doctorId], references: [employeeId], onDelete: Restrict)
+
+  @@index([status, nextRetryAt])
+  @@index([criticalFlagId])
+  @@map("sms_deliveries")
 }

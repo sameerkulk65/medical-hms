@@ -1,7 +1,19 @@
+import { useState } from 'react';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
-import { useAsync, formatDate, formatDateTime, formatMoney, fullName } from '../hooks';
-import { Badge, EmptyState, ErrorBanner, Panel, Spinner, StatCard } from '../components/ui';
+import { useAsync, formatMoney, fullName } from '../hooks';
+import {
+  Badge,
+  EmptyState,
+  ErrorBanner,
+  Modal,
+  Panel,
+  Spinner,
+  StatCard
+} from '../components/ui';
+
+import BedMap, { bedCounts } from '../components/BedMap';
+import { CriticalList } from '../components/CriticalPanel';
 
 function todayRange() {
   const start = new Date();
@@ -10,29 +22,91 @@ function todayRange() {
   const end = new Date(start);
   end.setDate(end.getDate() + 1);
 
-  return { from: start.toISOString(), to: end.toISOString() };
+  return {
+    from: start.toISOString(),
+    to: end.toISOString()
+  };
 }
 
-// Every number on this page comes from the API. A widget is only requested when
-// the signed-in role may read that module, so nobody sees a wall of 403 errors.
+// Advertisement ticker
+function AdvertisementTicker() {
+  const advertisement =
+    'NUTRAGIFT-PLUS   |   FINE-GEL   |   Paradise Pharma';
+
+  return (
+    <div className="advertisement-ticker">
+      <div className="advertisement-track">
+        <div className="advertisement-group">
+          <span>{advertisement}</span>
+          <span>{advertisement}</span>
+          <span>{advertisement}</span>
+          <span>{advertisement}</span>
+        </div>
+
+        <div className="advertisement-group" aria-hidden="true">
+          <span>{advertisement}</span>
+          <span>{advertisement}</span>
+          <span>{advertisement}</span>
+          <span>{advertisement}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function Dashboard({ navigate }) {
   const { user, can } = useAuth();
+  const [showMap, setShowMap] = useState(false);
 
-  const overview = useAsync(() => api('/dashboard').then(res => res.data), []);
-  const today = useAsync(
-    () => (can('appointments:read') ? api('/appointments', { params: { ...todayRange(), limit: 8 } }) : Promise.resolve(null)),
+  const overview = useAsync(
+    () => api('/dashboard').then(res => res.data),
     []
   );
-  const pharmacy = useAsync(() => (can('pharmacy:read') ? api('/pharmacy/summary').then(res => res.data) : Promise.resolve(null)), []);
-  const lab = useAsync(() => (can('lab:read') ? api('/lab/summary').then(res => res.data) : Promise.resolve(null)), []);
-  const billing = useAsync(() => (can('billing:read') ? api('/billing/summary').then(res => res.data) : Promise.resolve(null)), []);
-  const admissions = useAsync(() => (can('admissions:read') ? api('/admissions/summary').then(res => res.data) : Promise.resolve(null)), []);
-  const insurance = useAsync(() => (can('insurance:read') ? api('/insurance/summary').then(res => res.data) : Promise.resolve(null)), []);
+
+  const today = useAsync(
+    () =>
+      can('appointments:read')
+        ? api('/appointments', {
+            params: { ...todayRange(), limit: 6 }
+          })
+        : Promise.resolve(null),
+    []
+  );
+
+  const pharmacy = useAsync(
+    () =>
+      can('pharmacy:read')
+        ? api('/pharmacy/summary').then(res => res.data)
+        : Promise.resolve(null),
+    []
+  );
+
+  const billing = useAsync(
+    () =>
+      can('billing:read')
+        ? api('/billing/summary').then(res => res.data)
+        : Promise.resolve(null),
+    []
+  );
+
+  const admissions = useAsync(
+    () =>
+      can('admissions:read')
+        ? api('/admissions/summary').then(res => res.data)
+        : Promise.resolve(null),
+    []
+  );
+
+  const wards = useAsync(
+    () =>
+      can('wards:read')
+        ? api('/admissions/wards').then(res => res.data || [])
+        : Promise.resolve(null),
+    []
+  );
 
   const stats = overview.data || {};
 
-  // An account without any hospital permissions (for example one created through
-  // self-registration) sees no statistics, only this explanation.
   if (stats.restricted) {
     return (
       <>
@@ -40,92 +114,209 @@ export default function Dashboard({ navigate }) {
           <h1>Welcome, {user.displayName}!</h1>
           <p>Your account has been created.</p>
         </section>
+
         <Panel title="Waiting for access">
-          <p>Your account does not have access to any hospital modules yet. A hospital administrator assigns access once your identity has been confirmed. Please contact the hospital if you need it sooner.</p>
+          <p>
+            Your account does not have access to any hospital modules yet.
+            A hospital administrator assigns access once your identity has
+            been confirmed. Please contact the hospital if you need it sooner.
+          </p>
         </Panel>
       </>
     );
   }
-  const recent = stats.recentPatients || [];
+
   const appointments = today.data?.data || [];
+  const counts = bedCounts(wards.data);
+
+  const alertTotal = pharmacy.data
+    ? pharmacy.data.lowStock +
+      pharmacy.data.outOfStock +
+      pharmacy.data.nearExpiryMedicines
+    : 0;
 
   return (
     <>
-      <section className="welcome">
-        <h1>Welcome, {user.displayName}!</h1>
-        <p>Here is what is happening at the hospital today.</p>
-      </section>
+      <ErrorBanner
+        error={overview.error}
+        onRetry={overview.reload}
+      />
 
-      <ErrorBanner error={overview.error} onRetry={overview.reload} />
+      {/* Advertisement */}
+      <AdvertisementTicker />
 
-      <div className="hms-stats">
-        <StatCard label="Total Patients" value={stats.totalPatients ?? 0} loading={overview.loading && !overview.data} />
-        <StatCard label="Today's Appointments" value={stats.todayAppointments ?? 0} loading={overview.loading && !overview.data} />
-        <StatCard label="Active Doctors" value={stats.totalDoctors ?? 0} loading={overview.loading && !overview.data} />
-        <StatCard label="Active Nurses" value={stats.totalNurses ?? 0} loading={overview.loading && !overview.data} />
+      {/* Dashboard statistics */}
+      <div className="dash-kpis">
+        <StatCard
+          label="Patients on Record"
+          value={stats.totalPatients ?? 0}
+          loading={overview.loading && !overview.data}
+        />
+
+        {admissions.data && (
+          <StatCard
+            label="Admitted Today"
+            value={admissions.data.admittedToday ?? 0}
+            hint={`${admissions.data.currentlyAdmitted} in hospital now`}
+          />
+        )}
+
+        {admissions.data && (
+          <StatCard
+            label="Available Beds"
+            value={admissions.data.availableBeds}
+            tone={
+              admissions.data.availableBeds === 0
+                ? 'danger'
+                : 'success'
+            }
+            hint={`of ${admissions.data.totalBeds} beds`}
+          />
+        )}
+
+        {billing.data && (
+          <StatCard
+            label="Collected Today"
+            value={formatMoney(billing.data.collectedToday)}
+            tone="success"
+          />
+        )}
       </div>
 
-      {(admissions.data || insurance.data) && (
-        <div className="hms-stats">
-          {admissions.data && (
-            <>
-              <StatCard label="Patients in hospital" value={admissions.data.currentlyAdmitted} hint={`${admissions.data.dischargedToday} discharged today`} />
-              <StatCard label="Bed occupancy" value={`${admissions.data.occupancyPercent}%`} tone={admissions.data.occupancyPercent >= 90 ? 'warning' : 'success'} hint={`${admissions.data.availableBeds} of ${admissions.data.totalBeds} beds available`} />
-            </>
-          )}
-          {insurance.data && (
-            <>
-              <StatCard label="Pre-authorizations pending" value={insurance.data.pendingPreAuthorizations} tone={insurance.data.pendingPreAuthorizations ? 'warning' : 'success'} />
-              <StatCard label="Claims in progress" value={insurance.data.claimsSubmitted + insurance.data.claimsUnderReview} hint={`${insurance.data.claimsApproved} approved · ${insurance.data.claimsRejected} rejected`} />
-            </>
-          )}
-        </div>
-      )}
+      {/* Dashboard modules */}
+      <div className="dash-grid">
 
-      {(pharmacy.data || lab.data || billing.data) && (
-        <div className="hms-stats">
-          {pharmacy.data && (
-            <>
-              <StatCard label="Low-stock medicines" value={pharmacy.data.lowStock + pharmacy.data.outOfStock} tone={pharmacy.data.lowStock + pharmacy.data.outOfStock ? 'warning' : 'success'} hint={`${pharmacy.data.outOfStock} out of stock`} />
-              <StatCard label="Expiring within 60 days" value={pharmacy.data.nearExpiryMedicines} tone={pharmacy.data.nearExpiryMedicines ? 'warning' : 'success'} hint={`${pharmacy.data.nearExpiryUnits} units · ${pharmacy.data.expiredUnits} already expired`} />
-            </>
-          )}
-          {lab.data && (
-            <StatCard label="Pending lab orders" value={lab.data.pendingOrders} tone={lab.data.pendingOrders ? 'warning' : 'success'} hint={`${lab.data.completed} completed · ${lab.data.verifiedReports} verified`} />
-          )}
-          {billing.data && (
-            <>
-              <StatCard label="Collected today" value={formatMoney(billing.data.collectedToday)} tone="success" />
-              <StatCard label="Outstanding balance" value={formatMoney(billing.data.outstanding)} tone={billing.data.outstanding > 0 ? 'warning' : 'success'} />
-              <StatCard label="Total revenue" value={formatMoney(billing.data.totalRevenue)} tone="success" hint={`${billing.data.paidInvoices} of ${billing.data.totalInvoices} invoices paid`} />
-            </>
-          )}
-        </div>
-      )}
+        {/* Left column: Bed Occupancy + Critical Patients */}
+        <div className="dash-left-column">
 
-      <div className="hms-split">
+          {wards.data && (
+            <Panel
+              title="Bed Occupancy by Ward"
+              subtitle={`${counts.occupied} of ${counts.total} beds occupied · ${counts.percent}%`}
+              actions={
+                <button
+                  type="button"
+                  className="hms-btn small primary"
+                  onClick={() => setShowMap(true)}
+                >
+                  Bed Map
+                </button>
+              }
+            >
+              {wards.data.length === 0 ? (
+                <EmptyState
+                  title="No wards set up"
+                  hint="Add wards and beds from Wards & Beds."
+                />
+              ) : (
+                <div className="occ-list">
+                  {wards.data.map(ward => {
+                    const total = ward.beds.length;
+
+                    const occupied = ward.beds.filter(
+                      bed => bed.status === 'OCCUPIED'
+                    ).length;
+
+                    const percent = total
+                      ? Math.round((occupied / total) * 100)
+                      : 0;
+
+                    return (
+                      <div key={ward.id} className="occ-row">
+                        <span className="occ-name">{ward.name}</span>
+
+                        <div
+                          className="occ-bar"
+                          role="img"
+                          aria-label={`${ward.name}: ${occupied} of ${total} beds occupied`}
+                        >
+                          <i
+                            className={percent >= 90 ? 'full' : ''}
+                            style={{ width: `${percent}%` }}
+                          />
+                        </div>
+
+                        <span className="occ-num">
+                          {occupied}/{total}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </Panel>
+          )}
+
+          {/* Critical Patients directly below Bed Occupancy */}
+          <CriticalList
+            onOpenPatient={id => navigate(`patients/${id}`)}
+          />
+
+        </div>
+
+        {/* Today's Appointments */}
         {can('appointments:read') && (
           <Panel
-            title="Today's appointments"
-            subtitle="Scheduled for today in hospital time"
-            actions={<button type="button" className="hms-btn small ghost" onClick={() => navigate('appointments')}>View all</button>}
+            title="Today's Appointments"
+            actions={
+              <button
+                type="button"
+                className="hms-btn small ghost"
+                onClick={() => navigate('appointments')}
+              >
+                View All
+              </button>
+            }
             flush
           >
-            {today.loading && !today.data ? <Spinner /> : today.error ? (
-              <div className="hms-panel-body"><ErrorBanner error={today.error} onRetry={today.reload} /></div>
+            {today.loading && !today.data ? (
+              <Spinner />
+            ) : today.error ? (
+              <div className="hms-panel-body">
+                <ErrorBanner
+                  error={today.error}
+                  onRetry={today.reload}
+                />
+              </div>
             ) : appointments.length === 0 ? (
-              <EmptyState title="No appointments today" hint="Booked appointments for today will appear here." />
+              <EmptyState
+                title="No appointments today"
+                hint="Booked appointments for today will appear here."
+              />
             ) : (
               <div className="hms-table-wrap">
-                <table className="hms-table">
-                  <thead><tr><th>Time</th><th>Patient</th><th>Doctor</th><th>Status</th></tr></thead>
+                <table className="hms-table compact">
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>Patient</th>
+                      <th>Doctor</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+
                   <tbody>
                     {appointments.map(item => (
                       <tr key={item.id}>
-                        <td>{new Date(item.scheduledStart).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</td>
+                        <td>
+                          {new Date(item.scheduledStart).toLocaleTimeString(
+                            'en-IN',
+                            {
+                              hour: '2-digit',
+                              minute: '2-digit'
+                            }
+                          )}
+                        </td>
+
                         <td>{fullName(item.patient)}</td>
-                        <td>Dr. {fullName(item.doctor?.employee)}</td>
-                        <td><Badge value={item.status} /></td>
+
+                        <td>
+                          Dr. {fullName(item.doctor?.employee)}
+                        </td>
+
+                        <td>
+                          <Badge value={item.status} />
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -135,40 +326,86 @@ export default function Dashboard({ navigate }) {
           </Panel>
         )}
 
-        {can('patients:read') && (
+        {/* Pharmacy Alerts */}
+        {pharmacy.data && (
           <Panel
-            title="Recent patient registrations"
-            subtitle="Latest five patient records"
-            actions={<button type="button" className="hms-btn small ghost" onClick={() => navigate('patients')}>View all</button>}
-            flush
+            title="Pharmacy Alerts"
+            actions={
+              <button
+                type="button"
+                className="hms-btn small ghost"
+                onClick={() => navigate('pharmacy')}
+              >
+                Open Pharmacy
+              </button>
+            }
           >
-            {overview.loading && !overview.data ? <Spinner /> : recent.length === 0 ? (
-              <EmptyState title="No patients registered yet" hint="Register the first patient from the Patients page." />
+            {alertTotal === 0 && pharmacy.data.expiredUnits === 0 ? (
+              <p className="hms-muted">
+                No stock alerts. All medicines are above their minimum level
+                and not near expiry.
+              </p>
             ) : (
-              <div className="hms-table-wrap">
-                <table className="hms-table">
-                  <thead><tr><th>UHID</th><th>Patient</th><th>Status</th><th>Registered</th></tr></thead>
-                  <tbody>
-                    {recent.map(patient => (
-                      <tr key={patient.id}>
-                        <td>{patient.uhid}</td>
-                        <td><button type="button" className="hms-link" onClick={() => navigate(`patients/${patient.id}`)}>{fullName(patient)}</button></td>
-                        <td><Badge value={patient.status} /></td>
-                        <td>{formatDate(patient.createdAt)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <ul className="alert-list">
+                <li className={pharmacy.data.outOfStock ? 'bad' : ''}>
+                  <span>Out of stock</span>
+                  <strong>{pharmacy.data.outOfStock}</strong>
+                </li>
+
+                <li className={pharmacy.data.lowStock ? 'warn' : ''}>
+                  <span>Low stock</span>
+                  <strong>{pharmacy.data.lowStock}</strong>
+                </li>
+
+                <li className={pharmacy.data.nearExpiryMedicines ? 'warn' : ''}>
+                  <span>Expiring within 60 days</span>
+                  <strong>{pharmacy.data.nearExpiryMedicines}</strong>
+                </li>
+
+                <li className={pharmacy.data.expiredUnits ? 'bad' : ''}>
+                  <span>Expired units</span>
+                  <strong>{pharmacy.data.expiredUnits}</strong>
+                </li>
+              </ul>
             )}
           </Panel>
         )}
+
       </div>
 
-      {!can('patients:read') && !can('appointments:read') && (
-        <Panel title="Your workspace">
-          <p className="hms-muted">Use the menu on the left to open the modules available to your role. Last updated {formatDateTime(new Date())}.</p>
-        </Panel>
+      {!can('patients:read') &&
+        !can('appointments:read') &&
+        !can('wards:read') && (
+          <Panel title="Your workspace">
+            <p className="hms-muted">
+              Use the menu on the left to open the modules available to your role.
+            </p>
+          </Panel>
+        )}
+
+      {/* Bed Map Modal */}
+      {showMap && (
+        <Modal
+          title="Bed Map"
+          size="large"
+          onClose={() => setShowMap(false)}
+        >
+          <BedMap
+            wards={wards.data || []}
+            onChanged={() => {
+              wards.reload();
+              admissions.reload();
+            }}
+            onOpenAdmission={
+              can('admissions:read')
+                ? () => {
+                    setShowMap(false);
+                    navigate('admissions');
+                  }
+                : undefined
+            }
+          />
+        </Modal>
       )}
     </>
   );

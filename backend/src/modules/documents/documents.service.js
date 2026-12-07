@@ -41,6 +41,9 @@ const CATEGORY_RULES = {
     INSURANCE_DOCUMENT: { label: 'Insurance document', read: ['insurance:read'], upload: ['insurance:manage'] },
     INSURANCE_APPROVAL: { label: 'Insurance approval letter', read: ['insurance:read'], upload: ['insurance:manage'] },
     INSURANCE_CLAIM: { label: 'Insurance claim document', read: ['insurance:read'], upload: ['insurance:manage'] },
+    SCAN_REPORT: { label: 'Scan report (X-ray, CT, MRI, ultrasound)', read: ['reports:read'], upload: ['reports:upload'] },
+    DIAGNOSIS_REPORT: { label: 'Diagnosis report', read: ['reports:read'], upload: ['reports:upload'] },
+    MEDICAL_CERTIFICATE: { label: 'Medical certificate', read: ['reports:read'], upload: ['reports:upload'] },
     CONSENT_FORM: { label: 'Consent form', read: ['reports:read'], upload: ['reports:upload'] },
     OTHER: { label: 'Other medical document', read: ['reports:read'], upload: ['reports:upload'] }
 };
@@ -55,6 +58,24 @@ function listCategories() {
 
 function storageRoot() {
     return path.resolve(process.env.DOCUMENT_STORAGE_DIR || path.join(__dirname, '..', '..', '..', 'storage', BUCKET));
+}
+
+// Start-up check: the folder exists (created if needed) and this process can write to it. Returns a message, never
+// the full path in a warning that might be shown to a user. A folder inside OneDrive is flagged, because syncing
+// tools lock and duplicate files.
+async function checkStorage() {
+    const root = storageRoot();
+    const probe = path.join(root, `.write-test-${process.pid}`);
+
+    try {
+        await fs.promises.mkdir(root, { recursive: true });
+        await fs.promises.writeFile(probe, 'ok', { flag: 'w' });
+        await fs.promises.unlink(probe);
+    } catch (error) {
+        return { ok: false, root, message: `The document storage folder cannot be used (${error.code || 'error'}): ${root}. Check DOCUMENT_STORAGE_DIR in backend/.env and the folder's permissions.` };
+    }
+
+    return { ok: true, root, warning: /onedrive|dropbox|google drive/i.test(root) ? 'Document storage is inside a cloud-synced folder. Use a normal folder such as C:\ProgramData\MedicareHMS\documents.' : null };
 }
 
 // Resolves a stored key to a path, refusing anything that escapes the storage folder.
@@ -229,7 +250,12 @@ function present(row) {
         admissionId: row.admissionId,
         patientInsuranceId: row.patientInsuranceId,
         preAuthorizationId: row.preAuthorizationId,
-        claimId: row.claimId
+        claimId: row.claimId,
+        version: row.version,
+        replacesDocumentId: row.replacesDocumentId,
+        replaceReason: row.replaceReason,
+        supersededAt: row.supersededAt,
+        current: !row.supersededAt
     };
 }
 
@@ -251,11 +277,11 @@ const RECORD_TYPES = [
     { key: 'discharge', label: 'Discharge summaries', categories: ['DISCHARGE_SUMMARY', 'DISCHARGE_CARD'] },
     { key: 'prescription', label: 'Doctor prescriptions', categories: ['PRESCRIPTION'] },
     { key: 'lab', label: 'Laboratory reports', categories: ['LAB_DOCUMENT'] },
-    { key: 'medical', label: 'Medical reports', categories: ['MEDICAL_REPORT'] },
+    { key: 'medical', label: 'Medical reports', categories: ['MEDICAL_REPORT', 'SCAN_REPORT', 'DIAGNOSIS_REPORT'] },
     { key: 'consent', label: 'Consent forms', categories: ['CONSENT_FORM'] },
     { key: 'insurance', label: 'Insurance documents', categories: ['INSURANCE_DOCUMENT', 'INSURANCE_APPROVAL', 'INSURANCE_CLAIM'] },
     { key: 'previous', label: 'Previous medical records', categories: ['SCANNED_RECORD'] },
-    { key: 'other', label: 'Other documents', categories: ['OTHER'] }
+    { key: 'other', label: 'Other documents', categories: ['OTHER', 'MEDICAL_CERTIFICATE'] }
 ];
 
 // Counts of available documents per record type, limited to what the caller may see.
@@ -273,7 +299,7 @@ async function summaryForPatient(user, patientId) {
     const uploadable = await accessibleCategories(user, 'upload', patientId);
     const counts = Object.fromEntries(await Promise.all(readable.map(async category => [
         category,
-        await prisma.patientDocument.count({ where: { patientId, document: { category, status: 'AVAILABLE' } } })
+        await prisma.patientDocument.count({ where: { patientId, supersededAt: null, document: { category, status: 'AVAILABLE' } } })
     ])));
 
     const types = RECORD_TYPES
@@ -289,7 +315,7 @@ async function summaryForPatient(user, patientId) {
     return { types, total: types.reduce((sum, type) => sum + type.count, 0) };
 }
 
-async function listForPatient(user, patientId, { category, categories, search, status, page, limit, admissionId, claimId, patientInsuranceId, preAuthorizationId }) {
+async function listForPatient(user, patientId, { category, categories, search, status, includeOld, page, limit, admissionId, claimId, patientInsuranceId, preAuthorizationId }) {
     // Permission first: a caller with no access learns nothing about whether the patient exists.
     const allowed = await accessibleCategories(user, 'read', patientId);
 
@@ -316,6 +342,8 @@ async function listForPatient(user, patientId, { category, categories, search, s
     const canSeeRemoved = status === 'REMOVED' && findGrant(user, 'OTHER', 'read') && user.permissions.some(item => item.key === 'patients:archive' && item.scope === 'ALL');
     const where = {
         patientId,
+        // a replaced version stays stored and readable, but the list shows the current one (see /:id/versions)
+        ...(includeOld ? {} : { supersededAt: null }),
         ...(admissionId ? { admissionId } : {}),
         ...(claimId ? { claimId } : {}),
         ...(patientInsuranceId ? { patientInsuranceId } : {}),
@@ -327,9 +355,9 @@ async function listForPatient(user, patientId, { category, categories, search, s
         ...(search
             ? {
                 OR: [
-                    { title: { contains: search, mode: 'insensitive' } },
-                    { description: { contains: search, mode: 'insensitive' } },
-                    { document: { fileName: { contains: search, mode: 'insensitive' } } }
+                    { title: { contains: search } },
+                    { description: { contains: search } },
+                    { document: { fileName: { contains: search } } }
                 ]
             }
             : {})
@@ -424,6 +452,110 @@ async function upload(user, patientId, meta, file, req) {
     }
 }
 
+// Replaces a document with a new file. The old file is NEVER overwritten or deleted: it stays stored and readable as the
+// previous version, and the new file is a new document with version + 1. Only the current version can be replaced,
+// once (the database allows one successor per document). A reason is required and is kept with the new version.
+async function replace(user, id, meta, file, req) {
+    const row = await loadForAccess(id);
+
+    // Replacing is uploading a new file of the same kind for the same patient: it needs that same permission and scope.
+    if (!(await canAccess(user, row.document.category, 'upload', row.patientId))) {
+        await logAccess(id, user, 'DENIED', req);
+        throw new HttpError(403, 'You do not have permission to replace this document.');
+    }
+
+    if (row.document.status !== 'AVAILABLE') throw new HttpError(409, 'A removed document cannot be replaced. Upload a new document instead.');
+    if (row.supersededAt) throw new HttpError(409, 'This version has already been replaced. Open the latest version to replace it.');
+
+    const patient = await prisma.patient.findUnique({ where: { id: row.patientId }, select: { archivedAt: true } });
+
+    if (!patient || patient.archivedAt) throw new HttpError(409, 'Documents cannot be changed for an archived patient.');
+
+    const checked = validateUpload(file);
+    const sha256 = crypto.createHash('sha256').update(file.buffer).digest('hex');
+    const now = new Date();
+    const key = `${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, '0')}/${crypto.randomUUID()}.${checked.extension}`;
+    const target = resolveStoragePath(key);
+
+    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    await fs.promises.writeFile(target, file.buffer, { flag: 'wx', mode: 0o600 });
+
+    try {
+        const created = await prisma.$transaction(async tx => {
+            // Close the old version first, only if it is still the current one: two people replacing at once cannot both win.
+            const closed = await tx.patientDocument.updateMany({ where: { id: row.id, supersededAt: null }, data: { supersededAt: now } });
+
+            if (closed.count === 0) throw new HttpError(409, 'This version has already been replaced. Open the latest version to replace it.');
+
+            const document = await tx.document.create({
+                data: { storageProvider: 'local', bucket: BUCKET, storageKey: key, category: row.document.category, fileName: checked.name, mimeType: checked.mime, sizeBytes: file.buffer.length, sha256, uploadedById: user.id }
+            });
+
+            const link = await tx.patientDocument.create({
+                data: {
+                    patientId: row.patientId,
+                    documentId: document.id,
+                    title: meta.title || row.title,
+                    description: row.description,
+                    admissionId: row.admissionId,
+                    patientInsuranceId: row.patientInsuranceId,
+                    preAuthorizationId: row.preAuthorizationId,
+                    claimId: row.claimId,
+                    version: row.version + 1,
+                    replacesDocumentId: row.documentId,
+                    replaceReason: meta.reason
+                },
+                include: documentInclude
+            });
+
+            // A discharge summary that pointed at the old PDF now points at the new one (the old file is kept).
+            await tx.dischargeSummary.updateMany({ where: { pdfDocumentId: row.documentId }, data: { pdfDocumentId: document.id } });
+
+            const log = action => ({ userId: user.id, action, ipAddress: req.ip || null, userAgent: String(req.get('user-agent') || '').slice(0, 300) || null });
+
+            await tx.documentAccessLog.create({ data: { documentId: row.documentId, ...log('REPLACE') } });
+            await tx.documentAccessLog.create({ data: { documentId: document.id, ...log('UPLOAD') } });
+
+            return link;
+        });
+
+        return present(created);
+    } catch (error) {
+        await fs.promises.unlink(target).catch(() => {});
+
+        if (error && (error.code === 'P2002' || /UNIQUE constraint failed/i.test(String(error.message)))) {
+            throw new HttpError(409, 'This version has already been replaced. Open the latest version to replace it.');
+        }
+
+        throw error;
+    }
+}
+
+// Every version of one document, oldest first. Needs the same read permission as the document itself.
+async function versions(user, id, req) {
+    const start = await getReadable(user, id, req);
+    const byDocument = async documentId => prisma.patientDocument.findUnique({ where: { documentId }, include: documentInclude });
+    let first = start;
+
+    for (let step = 0; step < 100 && first.replacesDocumentId; step += 1) {
+        const earlier = await byDocument(first.replacesDocumentId);
+
+        if (!earlier) break;
+        first = earlier;
+    }
+
+    const chain = [first];
+
+    for (let step = 0; step < 100; step += 1) {
+        const next = await prisma.patientDocument.findFirst({ where: { replacesDocumentId: chain[chain.length - 1].documentId }, include: documentInclude });
+
+        if (!next) break;
+        chain.push(next);
+    }
+
+    return chain.map(item => ({ ...present(item), isThis: item.documentId === id }));
+}
+
 async function loadForAccess(id) {
     const row = await prisma.patientDocument.findUnique({ where: { documentId: id }, include: documentInclude });
 
@@ -506,6 +638,9 @@ async function remove(user, id, reason, req) {
 }
 
 module.exports = {
+    replace,
+    versions,
+    checkStorage,
     MAX_BYTES,
     ALLOWED_MIME,
     CATEGORIES,

@@ -20,6 +20,37 @@ function logServerError(reference, req, err) {
     }
 }
 
+// A friendlier answer for the "only one current ..." unique indexes. Prisma names the model and the fields of the
+// refused index; any other duplicate gets the general message.
+const DUPLICATE_RULES = [
+    { model: 'Admission', fields: ['patientId'], message: 'This patient already has an open admission.' },
+    { model: 'BedAllocation', fields: ['bedId'], message: 'That bed is already in use.' },
+    { model: 'BedAllocation', fields: ['admissionId'], message: 'This admission already has a current bed.' },
+    { model: 'PatientDoctorAssignment', fields: ['admissionId'], message: 'This admission already has a current doctor assignment.' },
+    { model: 'NurseWardAssignment', fields: ['nurseId'], message: 'This nurse already has an open ward assignment. End it before assigning another ward.' },
+    { model: 'Appointment', fields: ['doctorId', 'scheduledStart'], message: 'Doctor already has an appointment during this time.' }
+];
+
+function duplicateMessage(meta) {
+    const model = meta && meta.modelName;
+    const target = [].concat((meta && meta.target) || []).map(String);
+    const rule = DUPLICATE_RULES.find(item => item.model === model && item.fields.length === target.length && item.fields.every(field => target.includes(field)));
+
+    return rule ? rule.message : 'A record with these details already exists.';
+}
+
+// The messages SQLite gives for a refused raw statement (the integrity migration writes the trigger texts).
+function rawRefusal(text) {
+    const message = String(text || '');
+
+    if (/UNIQUE constraint failed/i.test(message)) return { status: 409, message: 'A record with these details already exists.', code: 'DUPLICATE_RECORD' };
+    if (/FOREIGN KEY constraint failed/i.test(message)) return { status: 409, message: 'A related record does not exist or is still in use.', code: 'RELATED_RECORD' };
+    if (/cannot be deleted|append-only/i.test(message)) return { status: 409, message: 'This record is protected: it cannot be deleted or edited that way. Archive it or change its status instead.', code: 'PROTECTED_RECORD' };
+    if (/CHECK constraint failed|Employee is not a/i.test(message)) return { status: 409, message: 'The database refused these values because they break a data rule.', code: 'DATA_RULE' };
+
+    return null;
+}
+
 // Convert any thrown error into { status, message, code?, errors? }.
 function mapError(err) {
     if (err instanceof ZodError) {
@@ -39,15 +70,17 @@ function mapError(err) {
             case 'P2002':
                 return {
                     status: 409,
-                    message: 'A record with these details already exists.',
+                    message: duplicateMessage(err.meta),
                     code: 'DUPLICATE_RECORD'
                 };
             case 'P2025':
                 return { status: 404, message: 'Record not found.' };
             case 'P2003':
+                // SQLite reports a trigger refusal (a protected record, an append-only log) as P2003 too, so the
+                // message covers both: a missing or still-used related record, or a protected record.
                 return {
                     status: 409,
-                    message: 'A related record does not exist or is still in use.',
+                    message: 'A related record does not exist or is still in use, or this record is protected and cannot be deleted (archive it or change its status instead).',
                     code: 'RELATED_RECORD'
                 };
             case 'P2034':
@@ -56,6 +89,16 @@ function mapError(err) {
                     message: 'The request conflicted with another change. Please retry.',
                     code: 'WRITE_CONFLICT'
                 };
+            case 'P2010': {
+                // A raw statement refused by the database. The rule that refused it is named in the message.
+                const refusal = rawRefusal(err.meta && err.meta.message);
+
+                return refusal || { status: 500, message: 'Internal server error.' };
+            }
+            case 'P1008':
+            case 'P2024':
+                // The single SQLite connection or the file stayed busy for too long.
+                return { status: 503, message: 'The database is busy. Please try again in a moment.', code: 'DATABASE_BUSY', expected: true };
             default:
                 return { status: 500, message: 'Internal server error.' };
         }

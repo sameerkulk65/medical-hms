@@ -1,9 +1,33 @@
 import { useEffect, useState } from 'react';
-import medicalBrandIcon from '../assets/medicare-medical-brand-icon.png';
+
+import {
+  LayoutDashboard,
+  Users,
+  UserRound,
+  Stethoscope,
+  CalendarDays,
+  BedDouble,
+  Pill,
+  FlaskConical,
+  Wallet,
+  ShieldCheck,
+  ClipboardList,
+  Monitor,
+  LogOut,
+  Sun,
+  Moon,
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  MoreHorizontal
+} from 'lucide-react';
+
+import hospitalLogo from '../assets/hospital-logo.webp';
+import companyLogo from '../assets/branding/company-logo-cropped.jpeg';
+
 import { useAuth } from '../auth/AuthContext';
 
-// One entry per sidebar item. A user sees an item only when the backend would
-// let them read that module; the API still enforces the permission itself.
+// Navigation permissions
 export const NAV_ITEMS = [
   { path: 'dashboard', label: 'Dashboard', title: 'Dashboard', permission: null },
   { path: 'patients', label: 'Patients', title: 'Patient Management', permission: 'patients:read' },
@@ -20,6 +44,82 @@ export const NAV_ITEMS = [
   { path: 'sessions', label: 'My Sessions', title: 'My Sessions', permission: null }
 ];
 
+// Navigation icons
+const ICONS = {
+  dashboard: LayoutDashboard,
+  patients: Users,
+  appointments: CalendarDays,
+  admissions: BedDouble,
+  discharges: FileText,
+  doctors: Stethoscope,
+  nurses: UserRound,
+  pharmacy: Pill,
+  laboratory: FlaskConical,
+  billing: Wallet,
+  insurance: ShieldCheck,
+  audit: ClipboardList,
+  sessions: Monitor
+};
+
+// Sidebar navigation groups
+const NAV_GROUPS = [
+  {
+    key: 'dashboard',
+    label: 'Dashboard',
+    paths: ['dashboard']
+  },
+  {
+    key: 'patients',
+    label: 'Patients',
+    paths: ['patients']
+  },
+  {
+    key: 'staff',
+    label: 'Staff',
+    icon: Users,
+    paths: ['doctors', 'nurses'],
+    childLabels: {
+      doctors: 'Doctors',
+      nurses: 'Nurses'
+    }
+  },
+  {
+    key: 'appointments',
+    label: 'Appointments',
+    paths: ['appointments']
+  },
+  {
+    key: 'wards',
+    label: 'Wards & Beds',
+    icon: BedDouble,
+    paths: ['admissions', 'discharges'],
+    childLabels: {
+      admissions: 'Admissions & Beds',
+      discharges: 'Discharges'
+    }
+  },
+  {
+    key: 'pharmacy',
+    label: 'Pharmacy',
+    paths: ['pharmacy']
+  },
+  {
+    key: 'more',
+    label: 'More',
+    icon: MoreHorizontal,
+    forceDropdown: true,
+    paths: ['laboratory', 'insurance', 'billing', 'audit', 'sessions'],
+    childLabels: {
+      laboratory: 'Laboratory',
+      insurance: 'Insurance',
+      billing: 'Finance',
+      audit: 'Audit Log',
+      sessions: 'My Sessions'
+    }
+  }
+];
+
+// Read saved theme
 function readTheme() {
   try {
     return localStorage.getItem('medicare-theme') || 'light';
@@ -30,8 +130,11 @@ function readTheme() {
 
 export default function Layout({ route, navigate, children }) {
   const { user, can, logout } = useAuth();
-  const [theme, setTheme] = useState(readTheme);
 
+  const [theme, setTheme] = useState(readTheme);
+  const [openGroup, setOpenGroup] = useState(null);
+
+  // Save theme preference
   useEffect(() => {
     try {
       localStorage.setItem('medicare-theme', theme);
@@ -40,80 +143,229 @@ export default function Layout({ route, navigate, children }) {
     }
   }, [theme]);
 
-  const items = NAV_ITEMS.filter(item => !item.permission || can(item.permission));
-  const current = NAV_ITEMS.find(item => item.path === route) || NAV_ITEMS[0];
+  // Check navigation permissions
+  const visible = (path) => {
+    const item = NAV_ITEMS.find((entry) => entry.path === path);
 
-  return (
-    <div className={`dashboard theme-${theme}`}>
-      <aside className="sidebar">
-        <h2>Medicare HMS</h2>
-        <p className="sidebar-label">MAIN MENU</p>
+    return item && (!item.permission || can(item.permission));
+  };
 
-        <nav aria-label="Main menu">
-          {items.map(item => (
-            <button
-              key={item.path}
-              type="button"
-              className={`menu ${item.path === route ? 'active' : ''}`}
-              aria-current={item.path === route ? 'page' : undefined}
-              onClick={() => navigate(item.path)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
+  const current =
+    NAV_ITEMS.find((item) => item.path === route) || NAV_ITEMS[0];
 
-        <button type="button" className="logout" onClick={logout}>Sign Out</button>
+  // Render sidebar groups
+  function renderGroup(group) {
+    const paths = group.paths.filter(visible);
+
+    if (!paths.length) {
+      return null;
+    }
+
+    const label = (path) =>
+      (group.childLabels && group.childLabels[path]) ||
+      NAV_ITEMS.find((entry) => entry.path === path).label;
+
+    // Single navigation item
+    if (paths.length === 1 && !group.forceDropdown) {
+      const path = paths[0];
+      const Icon = ICONS[path];
+
+      return (
+        <button
+          key={group.key}
+          type="button"
+          className={`menu ${path === route ? 'active' : ''}`}
+          aria-current={path === route ? 'page' : undefined}
+          onClick={() => navigate(path)}
+        >
+          {Icon && (
+            <Icon size={13} strokeWidth={1.3} aria-hidden="true" />
+          )}
+
+          <span>{group.label}</span>
+        </button>
+      );
+    }
+
+    // Expandable navigation group
+    const inside = paths.includes(route);
+
+    const open =
+      openGroup === group.key ||
+      (openGroup === null && inside);
+
+    const GroupIcon = group.icon || Users;
+
+    return (
+      <div key={group.key} className="menu-group">
 
         <button
           type="button"
-          className="sidebar-theme-toggle"
-          onClick={() => setTheme(value => (value === 'light' ? 'dark' : 'light'))}
-          aria-label={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
-          aria-pressed={theme === 'dark'}
-          title={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
+          className={`menu ${inside ? 'active' : ''}`}
+          aria-expanded={open}
+          onClick={() => setOpenGroup(open ? '' : group.key)}
         >
-          {theme === 'light' ? (
-            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z" />
-            </svg>
+          <GroupIcon
+            size={13}
+            strokeWidth={1.3}
+            aria-hidden="true"
+          />
+
+          <span>{group.label}</span>
+
+          {open ? (
+            <ChevronDown className="menu-caret" size={15} />
           ) : (
-            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="4" />
-              <path d="M12 2v2 M12 20v2 M4.93 4.93l1.42 1.42 M17.65 17.65l1.42 1.42 M2 12h2 M20 12h2 M4.93 19.07l1.42-1.42 M17.65 6.35l1.42-1.42" />
-            </svg>
+            <ChevronRight className="menu-caret" size={15} />
           )}
         </button>
+
+        {open &&
+          paths.map((path) => {
+            const Icon = ICONS[path];
+
+            return (
+              <button
+                key={path}
+                type="button"
+                className={`menu menu-sub ${path === route ? 'active' : ''}`}
+                aria-current={path === route ? 'page' : undefined}
+                onClick={() => navigate(path)}
+              >
+                {Icon && (
+                  <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
+                )}
+
+                <span>{label(path)}</span>
+              </button>
+            );
+          })}
+
+      </div>
+    );
+  }
+
+  return (
+    <div className={`dashboard theme-${theme}`}>
+
+      {/* Sidebar */}
+      <aside className="sidebar">
+
+        <h2>Shri Krishna Hospital</h2>
+
+        <p className="sidebar-label">
+          MAIN MENU
+        </p>
+
+        <nav aria-label="Main menu">
+          {NAV_GROUPS.map(renderGroup)}
+        </nav>
+
+        {/* Sign Out */}
+        <button
+          type="button"
+          className="logout"
+          onClick={logout}
+        >
+          <LogOut size={17} />
+          <span>Sign Out</span>
+        </button>
+
+        {/* Theme Toggle */}
+        <button
+          type="button"
+          className="sidebar-theme-toggle"
+          onClick={() =>
+            setTheme((value) =>
+              value === 'light' ? 'dark' : 'light'
+            )
+          }
+          aria-label={
+            theme === 'light'
+              ? 'Switch to dark mode'
+              : 'Switch to light mode'
+          }
+          aria-pressed={theme === 'dark'}
+          title={
+            theme === 'light'
+              ? 'Switch to dark mode'
+              : 'Switch to light mode'
+          }
+        >
+          {theme === 'light' ? (
+            <Moon size={21} />
+          ) : (
+            <Sun size={21} />
+          )}
+        </button>
+
       </aside>
 
+      {/* Main Content */}
       <main className="main-content">
+
+        {/* Top Navigation */}
         <header className="topbar">
+
           <div>
             <h2>{current.title}</h2>
-            <p>Medicare Hospital Management System</p>
+
+            <p>
+              Medicare Hospital Management System
+            </p>
           </div>
 
           <div className="topbar-actions">
+
+            {/* User Role */}
             <div className="profile">
-              <span>Account</span>
-              <div>
-                <strong>{user.displayName}</strong>
-                <small>{user.role.replace(/_/g, ' ')}</small>
-              </div>
+              <strong>
+                {['SUPER_ADMIN', 'HOSPITAL_ADMIN'].includes(user.role)
+                  ? 'Administrator'
+                  : 'Staff'}
+              </strong>
             </div>
 
-            <div className="dashboard-medical-logo" aria-label="Medicare medical logo">
-              <img src={medicalBrandIcon} alt="Medicare medical emblem" />
+            {/* Hospital Logo */}
+            <div className="dashboard-medical-logo">
+              <img
+                src={hospitalLogo}
+                width="82"
+                height="82"
+                alt="Shri Krishna Hospital, Jamkhandi"
+              />
             </div>
+
           </div>
         </header>
 
+        {/* Read-only Account Warning */}
         {user.accessMode === 'READ_ONLY' && (
-          <div className="hms-error" role="status">You are on leave: this account is read-only.</div>
+          <div className="hms-error" role="status">
+            You are on leave: this account is read-only.
+          </div>
         )}
 
+        {/* Page Content */}
         {children}
+
+        {/* Footer with Subtle Company Branding */}
+        <footer className="app-footer">
+
+          <span className="footer-credit">
+            Designed and developed by Neuronix Technology
+          </span>
+
+          <img
+            src={companyLogo}
+            alt="Neuronix Technology"
+            className="footer-company-logo"
+          />
+
+        </footer>
+
       </main>
+
     </div>
   );
 }

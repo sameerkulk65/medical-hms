@@ -29,10 +29,10 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
-  const login = useCallback(async (email, password) => {
+  const login = useCallback(async (email, password, portal) => {
     const data = await api('/auth/login', {
       method: 'POST',
-      body: { email, password },
+      body: { email, password, portal },
       skipRefresh: true
     });
 

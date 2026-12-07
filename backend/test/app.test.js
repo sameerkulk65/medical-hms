@@ -72,8 +72,12 @@ test('environment validation never prints values', () => {
         delete process.env.DATABASE_URL;
         assert.throws(() => validateEnv(), /DATABASE_URL/);
 
-        process.env.DATABASE_URL = 'postgresql://example';
+        // a PostgreSQL address left over from the earlier setup must stop the server, naming the SQLite requirement
+        process.env.DATABASE_URL = 'postgresql://user:secretpw@host.example/db';
         process.env.JWT_ACCESS_SECRET = 'short';
+        assert.throws(() => validateEnv(), error => /SQLite/.test(error.message) && !error.message.includes('secretpw'));
+
+        process.env.DATABASE_URL = 'file:C:/example/test.db';
         const warnings = validateEnv();
         assert.ok(warnings.some(w => w.includes('shorter than 32')));
         assert.ok(!warnings.join(' ').includes('short"'));

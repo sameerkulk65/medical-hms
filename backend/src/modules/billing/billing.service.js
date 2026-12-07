@@ -2,6 +2,7 @@ const prisma = require('../../config/database');
 const { HttpError } = require('../../utils/http-error');
 const { newNumber } = require('../../utils/numbers');
 const { toCents, fromCents } = require('../../utils/parse');
+const { lockRow } = require('../../utils/locks');
 
 const TX_OPTIONS = { timeout: 20000, maxWait: 10000 };
 
@@ -27,10 +28,10 @@ async function listInvoices({ status, patientId, search, page, limit }) {
     if (patientId) where.patientId = patientId;
     if (search) {
         where.OR = [
-            { invoiceNumber: { contains: search, mode: 'insensitive' } },
-            { patient: { uhid: { contains: search, mode: 'insensitive' } } },
-            { patient: { firstName: { contains: search, mode: 'insensitive' } } },
-            { patient: { lastName: { contains: search, mode: 'insensitive' } } }
+            { invoiceNumber: { contains: search } },
+            { patient: { uhid: { contains: search } } },
+            { patient: { firstName: { contains: search } } },
+            { patient: { lastName: { contains: search } } }
         ];
     }
 
@@ -189,7 +190,7 @@ async function createInvoice(user, { patientId, appointmentId, dueDate, discount
 // options (seed scripts only): receiptNumber, paidAt.
 async function applyPayment(tx, invoiceId, { amount, method, reference }, user, options = {}) {
     // Serialise payments on this invoice so two clerks cannot overpay it.
-    await tx.$queryRaw`SELECT 1 FROM "invoices" WHERE "id" = ${invoiceId}::uuid FOR UPDATE`;
+    await lockRow(tx, 'invoices', invoiceId);
 
     const invoice = await tx.invoice.findUnique({ where: { id: invoiceId } });
 
@@ -237,7 +238,7 @@ async function recordPayment(invoiceId, payment, user, options = {}) {
 
 async function cancelInvoice(id, reason) {
     return prisma.$transaction(async tx => {
-        await tx.$queryRaw`SELECT 1 FROM "invoices" WHERE "id" = ${id}::uuid FOR UPDATE`;
+        await lockRow(tx, 'invoices', id);
 
         const invoice = await tx.invoice.findUnique({ where: { id }, include: { payments: true } });
 

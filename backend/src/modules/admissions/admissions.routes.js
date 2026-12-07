@@ -75,6 +75,22 @@ router.patch('/beds/:id/status', requirePermission('beds:update_status'), preven
     res.json({ success: true, message: 'Bed status updated.', data: bed });
 });
 
+// Housekeeping finishes cleaning: Cleaning -> Available.
+router.post('/beds/:id/mark-clean', requirePermission('beds:mark_clean'), preventReadOnlyWrites, async (req, res) => {
+    const bed = await service.setBedStatus(req.params.id, 'AVAILABLE', req.user, 'clean');
+
+    audit(req, 'BED_CLEANED', 'Bed', bed.id, 'Bed marked clean and available');
+    res.json({ success: true, message: 'Bed marked clean and available.', data: bed });
+});
+
+// Nursing staff ask for an available bed to be cleaned: Available -> Cleaning.
+router.post('/beds/:id/request-cleaning', requirePermission('beds:request_cleaning'), preventReadOnlyWrites, async (req, res) => {
+    const bed = await service.setBedStatus(req.params.id, 'CLEANING', req.user, 'request-cleaning');
+
+    audit(req, 'BED_CLEANING_REQUESTED', 'Bed', bed.id, 'Bed cleaning requested');
+    res.json({ success: true, message: 'Cleaning requested.', data: bed });
+});
+
 // ---- Discharge records (before the :id routes) ---------------------------------------------
 
 router.get('/discharges', requirePermission('discharge:read'), async (req, res) => {
@@ -94,7 +110,8 @@ router.get('/summary', requirePermission('admissions:read'), async (req, res) =>
 router.get('/', requirePermission('admissions:read'), async (req, res) => {
     const query = parse(paging.extend({
         status: z.enum(['ACTIVE', 'ADMITTED', 'UNDER_TREATMENT', 'DISCHARGED', 'TRANSFERRED_OUT', 'LEFT_AGAINST_ADVICE', 'DECEASED']).optional(),
-        search: z.string().trim().max(100).optional()
+        search: z.string().trim().max(100).optional(),
+        patientId: z.string().uuid().optional()
     }), req.query);
 
     const { data, total } = await service.listAdmissions(query, req.user, req.permissionScope);

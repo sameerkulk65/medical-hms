@@ -284,7 +284,7 @@ function admissionFake({ bedOpen = false, bedStatus = 'AVAILABLE', alreadyAdmitt
     const state = { bedUpdates: [], patientUpdates: [], allocations: [], admission: null };
     const bed = () => ({ id: UID(6), bedNumber: 'B-1', roomNumber: '101', wardId: UID(7), isActive: true, status: bedStatus, ward: { id: UID(7), name: 'General Ward', type: 'GENERAL', isActive: true }, allocations: bedOpen ? [{ id: UID(8) }] : [] });
     const fake = {
-        $queryRaw: async () => [],
+        $executeRawUnsafe: async () => 0, // write locks (utils/locks.js)
         $transaction: async fn => fn(fake),
         patient: { findUnique: async () => ({ id: UID(2), archivedAt: null }), update: async ({ data }) => { state.patientUpdates.push(data); } },
         doctorProfile: { findUnique: async () => ({ employeeId: UID(5), medicalRegistrationNumber: 'REG1', employee: { status: 'ACTIVE', archivedAt: null, firstName: 'A', lastName: 'B' } }) },
@@ -387,7 +387,7 @@ test('discharge: closes the admission, frees the bed for cleaning, and cannot be
         patient: { id: UID(2), uhid: 'U1', firstName: 'P', lastName: 'Q' }, admittingDoctor: { employee: { firstName: 'A', lastName: 'B' } }, department: null, bedAllocations: []
     };
     const fake = {
-        $queryRaw: async () => [],
+        $executeRawUnsafe: async () => 0, // write locks (utils/locks.js)
         $transaction: async fn => fn(fake),
         doctorProfile: { findUnique: async () => ({ employeeId: UID(5), medicalRegistrationNumber: 'REG1', employee: { firstName: 'A', lastName: 'B' } }) },
         hospitalSettings: { findFirst: async () => ({ name: 'Medicare' }) },
@@ -542,7 +542,7 @@ function claimWorld({ claim = {}, invoice = {}, existingClaimed = 0, otherApprov
         events: [], settlements: state.settlements.map(item => ({ ...item, recordedBy: null })), documents: []
     });
     const fake = {
-        $queryRaw: async () => [],
+        $executeRawUnsafe: async () => 0, // write locks (utils/locks.js)
         $transaction: async fn => fn(fake),
         patientInsurance: { findUnique: async () => policyRow() },
         invoice: {

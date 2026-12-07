@@ -146,7 +146,19 @@ function auditActor(user) {
 }
 
 // LOGIN
-async function login(email, password, req) {
+// The two sign-in pages. The Admin page accepts only administrator roles; the Staff page accepts everyone
+// else. A wrong-page attempt gets the same answer as a wrong password, so it reveals nothing.
+const ADMIN_PORTAL_ROLES = ['SUPER_ADMIN', 'HOSPITAL_ADMIN'];
+
+function portalAllows(portal, roleKey) {
+    if (!portal) return true;
+
+    const isAdmin = ADMIN_PORTAL_ROLES.includes(roleKey);
+
+    return portal === 'admin' ? isAdmin : !isAdmin;
+}
+
+async function login(email, password, req, portal) {
     const user = await prisma.userAccount.findUnique({
         where: { email },
         include: userInclude
@@ -245,6 +257,19 @@ async function login(email, password, req) {
             summary: user.isActive
                 ? `Employment status ${employeeStatus} does not permit login`
                 : 'Inactive account'
+        });
+
+        throw invalidCredentials();
+    }
+
+    if (!portalAllows(portal, user.role && user.role.key)) {
+        await recordAudit({
+            req,
+            actor: auditActor(user),
+            action: 'LOGIN_WRONG_PORTAL',
+            entityType: 'UserAccount',
+            entityId: user.id,
+            summary: `Correct password used on the ${portal} sign-in page, which does not accept this role`
         });
 
         throw invalidCredentials();

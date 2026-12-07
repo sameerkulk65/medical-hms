@@ -1,5 +1,7 @@
 ﻿const prisma = require('../../config/database');
 
+const { lockRow } = require('../../utils/locks');
+
 const ACTIVE_STATUSES = [
     'SCHEDULED',
     'CHECKED_IN',
@@ -27,15 +29,10 @@ function createError(message, status = 400) {
     return error;
 }
 
-// Serialise bookings per doctor: take a row lock on the doctor's profile for
-// the rest of the transaction, so two concurrent requests cannot both pass the
-// overlap check. (Read-only query on an existing table; no schema change.)
+// Serialise bookings per doctor: take the write lock (see utils/locks.js) on the doctor's profile for the
+// rest of the transaction, so two concurrent requests cannot both pass the overlap check.
 async function lockDoctor(tx, doctorId) {
-    await tx.$queryRaw`
-        SELECT 1 FROM "doctor_profiles"
-        WHERE "employeeId" = ${doctorId}::uuid
-        FOR UPDATE
-    `;
+    await lockRow(tx, 'doctor_profiles', doctorId, 'employeeId');
 }
 
 async function validateDepartment(tx, departmentId) {
@@ -255,8 +252,7 @@ async function getAppointments({
             OR: [
                 {
                     appointmentNumber: {
-                        contains: search,
-                        mode: 'insensitive'
+                        contains: search
                     }
                 },
                 {
@@ -264,14 +260,12 @@ async function getAppointments({
                         OR: [
                             {
                                 firstName: {
-                                    contains: search,
-                                    mode: 'insensitive'
+                                    contains: search
                                 }
                             },
                             {
                                 lastName: {
-                                    contains: search,
-                                    mode: 'insensitive'
+                                    contains: search
                                 }
                             }
                         ]

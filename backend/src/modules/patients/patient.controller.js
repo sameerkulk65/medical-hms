@@ -51,12 +51,13 @@ async function createPatient(req, res) {
 
 // Get all patients the caller may see
 async function listPatients(req, res) {
-    const { page, limit, search } = req.validatedQuery;
+    const { page, limit, search, filter } = req.validatedQuery;
 
     const result = await patientService.listPatients({
         page,
         limit,
         search,
+        filter,
         scopeWhere: scopeWhereFor(req)
     });
 

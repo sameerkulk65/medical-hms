@@ -3,7 +3,6 @@
 // Read-only checks of a deployed Medicare HMS. It never signs in and never sends a
 // password. It reports what the running server says about itself, and whether the
 // browser-facing parts (API routing, CORS, cookies) line up. Nothing secret is printed.
-const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -34,14 +33,13 @@ async function request(url, options = {}) {
     }
 }
 
-// Same short, non-reversible tag the server publishes (host without -pooler, plus database name).
+// Same short, non-reversible tag the server publishes (a hash of the database file path).
 function localDatabaseTag() {
     try {
         const envFile = path.join(__dirname, '..', 'backend', '.env');
         const line = fs.readFileSync(envFile, 'utf8').split(/\r?\n/).find(item => item.startsWith('DATABASE_URL='));
-        const url = new URL(line.slice('DATABASE_URL='.length).trim().replace(/^["']|["']$/g, ''));
 
-        return crypto.createHash('sha256').update(`${url.hostname.replace('-pooler', '')}/${url.pathname}`).digest('hex').slice(0, 8);
+        return require('../backend/src/config/sqlite').databaseTag(line.slice('DATABASE_URL='.length).trim().replace(/^["']|["']$/g, ''));
     } catch {
         return null;
     }
@@ -79,7 +77,7 @@ function localDatabaseTag() {
     if (config.databaseTag && local) {
         note(config.databaseTag === local ? 'ok' : 'fail', config.databaseTag === local
             ? `The server uses the SAME database as backend/.env here (tag ${local}).`
-            : `The server uses a DIFFERENT database from backend/.env here (server ${config.databaseTag}, local ${local}). Accounts created locally do not exist there: sign-in will say "Invalid login credentials" for every address. Point DATABASE_URL/DIRECT_URL on the server at the same Neon database, or create the administrator in that database.`);
+            : `The server uses a DIFFERENT database from backend/.env here (server ${config.databaseTag}, local ${local}). Accounts created locally do not exist there: sign-in will say "Invalid login credentials" for every address. Point DATABASE_URL on the server at the same SQLite file as your local one (or copy the database file there), or create the administrator in the server's database.`);
     } else if (config.databaseTag) {
         note('info', `Database tag on the server: ${config.databaseTag} (compare it with the same check run on another environment).`);
     }

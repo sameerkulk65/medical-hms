@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const prisma = require('../../config/database');
+const { dayRangeInTimeZone } = require('../../utils/time');
 
 function cleanOptionalFields(data) {
     const cleaned = { ...data };
@@ -62,15 +63,46 @@ async function createPatient(data, userId) {
     throw new Error('Unable to generate a unique patient ID. Please try again.');
 }
 
-async function listPatients({ page = 1, limit = 10, search = '', scopeWhere }) {
+const OPEN_ADMISSION = ['ADMITTED', 'UNDER_TREATMENT'];
+
+// The list filters, each a real query:
+//   ADMITTED   an open admission right now
+//   OUTPATIENT registered as an outpatient with no open admission
+//   RETURNING  at least one earlier completed visit: a completed appointment or a finished (discharged) stay that
+//              ended before today. Cancelled, rescheduled and no-show appointments never count. A patient can be
+//              returning and admitted at the same time; the two are separate questions.
+function filterClause(filter) {
+    const startOfToday = dayRangeInTimeZone().start;
+
+    switch (filter) {
+        case 'ADMITTED':
+            return { admissions: { some: { status: { in: OPEN_ADMISSION } } } };
+        case 'OUTPATIENT':
+            return { status: 'OUTPATIENT', admissions: { none: { status: { in: OPEN_ADMISSION } } } };
+        case 'RETURNING':
+            return {
+                OR: [
+                    { appointments: { some: { status: 'COMPLETED', scheduledStart: { lt: startOfToday } } } },
+                    { admissions: { some: { status: 'DISCHARGED', dischargedAt: { lt: startOfToday } } } }
+                ]
+            };
+        default:
+            return null;
+    }
+}
+
+async function listPatients({ page = 1, limit = 10, search = '', filter = 'ALL', scopeWhere }) {
     const where = accessibleWhere(scopeWhere);
     const term = search.trim();
+    const extra = filterClause(filter);
+
+    if (extra) where.AND = [...(where.AND || []), extra];
 
     if (term) {
         where.OR = [
-            { firstName: { contains: term, mode: 'insensitive' } },
-            { lastName: { contains: term, mode: 'insensitive' } },
-            { uhid: { contains: term, mode: 'insensitive' } },
+            { firstName: { contains: term } },
+            { lastName: { contains: term } },
+            { uhid: { contains: term } },
             { phone: { contains: term } }
         ];
     }

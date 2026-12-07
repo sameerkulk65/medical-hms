@@ -12,7 +12,9 @@
     "build": "npm --prefix frontend/frontend run build",
     "test": "npm --prefix backend test",
     "check": "npm --prefix backend run check",
-    "db:status": "npm --prefix backend run prisma:status"
+    "db:status": "npm --prefix backend run prisma:status",
+    "db:check": "npm --prefix backend run db:check",
+    "db:backup": "npm --prefix backend run db:backup"
   },
   "engines": {
     "node": ">=20"
