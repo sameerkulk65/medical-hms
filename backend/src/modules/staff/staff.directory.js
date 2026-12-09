@@ -49,7 +49,7 @@ function present(employee, includeContact) {
             ? {
                 nursingQualification: nurse.nursingQualification,
                 experienceYears: nurse.experienceYears,
-                availableShifts: nurse.availableShifts
+                availableShifts: Array.isArray(nurse.availableShifts) ? nurse.availableShifts : []
             }
             : null
     };
@@ -74,10 +74,10 @@ async function list(req, res) {
         ...(search
             ? {
                 OR: [
-                    { firstName: { contains: search, mode: 'insensitive' } },
-                    { lastName: { contains: search, mode: 'insensitive' } },
-                    { employeeCode: { contains: search, mode: 'insensitive' } },
-                    ...(type === 'DOCTOR' ? [{ doctorProfile: { specialization: { contains: search, mode: 'insensitive' } } }] : [])
+                    { firstName: { contains: search } },
+                    { lastName: { contains: search } },
+                    { employeeCode: { contains: search } },
+                    ...(type === 'DOCTOR' ? [{ doctorProfile: { specialization: { contains: search } } }] : [])
                 ]
             }
             : {})

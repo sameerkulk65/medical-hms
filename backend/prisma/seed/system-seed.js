@@ -22,8 +22,8 @@ async function seedSystemData() {
         throw new Error('Invalid permissions.matrix.json structure.');
     }
 
-    if (roles.length !== 9) {
-        throw new Error(`Expected 9 roles, found ${roles.length}.`);
+    if (roles.length !== 10) {
+        throw new Error(`Expected 10 roles, found ${roles.length}.`);
     }
 
     // Validate role assignments
@@ -74,22 +74,24 @@ async function seedSystemData() {
         isSystem: true
     }));
 
-    const roleResult = await prisma.role.createMany({
-        data: roleData,
-        skipDuplicates: true
-    });
+    // SQLite's createMany has no "skip duplicates" option, so only the missing rows are inserted.
+    // Existing rows are never touched.
+    const existingRoles = new Set((await prisma.role.findMany({ select: { key: true } })).map(role => role.key));
+    const newRoles = roleData.filter(role => !existingRoles.has(role.key));
+    const roleResult = newRoles.length ? await prisma.role.createMany({ data: newRoles }) : { count: 0 };
 
     console.log(`Roles inserted: ${roleResult.count}`);
 
     // 2. Create missing permissions
-    const permissionResult = await prisma.permission.createMany({
-        data: permissions.map(permission => ({
+    const existingPermissions = new Set((await prisma.permission.findMany({ select: { key: true } })).map(permission => permission.key));
+    const newPermissions = permissions
+        .filter(permission => !existingPermissions.has(permission.key))
+        .map(permission => ({
             key: permission.key,
             module: permission.module,
             description: permission.description
-        })),
-        skipDuplicates: true
-    });
+        }));
+    const permissionResult = newPermissions.length ? await prisma.permission.createMany({ data: newPermissions }) : { count: 0 };
 
     console.log(`Permissions inserted: ${permissionResult.count}`);
 
@@ -147,10 +149,10 @@ async function seedSystemData() {
     }
 
     // 5. Insert missing assignments
-    const assignmentResult = await prisma.rolePermission.createMany({
-        data: assignments,
-        skipDuplicates: true
-    });
+    const existingAssignments = new Set((await prisma.rolePermission.findMany({ select: { roleId: true, permissionId: true } }))
+        .map(item => `${item.roleId}:${item.permissionId}`));
+    const newAssignments = assignments.filter(item => !existingAssignments.has(`${item.roleId}:${item.permissionId}`));
+    const assignmentResult = newAssignments.length ? await prisma.rolePermission.createMany({ data: newAssignments }) : { count: 0 };
 
     console.log(`Role-permission assignments inserted: ${assignmentResult.count}`);
 
@@ -170,7 +172,7 @@ async function seedSystemData() {
     console.log(`Total assignments: ${assignmentCount}`);
     console.log('================================');
 
-    if (roleCount < 9 || permissionCount < 74) {
+    if (roleCount < 10 || permissionCount < 80) {
         throw new Error('System seed verification failed.');
     }
 

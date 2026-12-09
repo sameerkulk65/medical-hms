@@ -71,9 +71,9 @@ function buildWhere(filters) {
 
     if (filters.q) {
         where.OR = [
-            { summary: { contains: filters.q, mode: 'insensitive' } },
-            { actorName: { contains: filters.q, mode: 'insensitive' } },
-            { entityId: { contains: filters.q, mode: 'insensitive' } }
+            { summary: { contains: filters.q } },
+            { actorName: { contains: filters.q } },
+            { entityId: { contains: filters.q } }
         ];
     }
 

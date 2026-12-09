@@ -1,31 +1,26 @@
-const { PrismaClient } = require('@prisma/client');
+const { PrismaClient, Prisma } = require('@prisma/client');
 
-// Prisma waits only 5 s for a new connection and 10 s for a free one by default.
-// Against a remote database (Neon, several seconds to open a connection) that is
-// too tight and shows up as 'Internal server error' or 'Can't reach database
-// server'. Longer waits are applied unless the connection string sets its own.
-function tunedUrl() {
+const { isSqliteUrl, runtimeUrl } = require('./sqlite');
+const { dateOnlyExtension } = require('./dateOnly');
+
+// One connection to the local SQLite file. SQLite has a single writer, and its per-connection settings (see
+// database.settings.js) must stay in force, so the pool is limited to one connection. The address is made
+// absolute, so the application and "prisma migrate deploy" always use the same file.
+function datasourceUrl() {
     const raw = process.env.DATABASE_URL;
 
-    if (!raw) return undefined;
-
-    try {
-        const url = new URL(raw);
-
-        if (!url.searchParams.has('connect_timeout')) url.searchParams.set('connect_timeout', '30');
-        if (!url.searchParams.has('pool_timeout')) url.searchParams.set('pool_timeout', '60');
-
-        return url.toString();
-    } catch {
-        return undefined; // leave an unusual value for Prisma to report
-    }
+    // An unusual value is left for Prisma (and validateEnv at start-up) to report.
+    return isSqliteUrl(raw) ? runtimeUrl(raw) : undefined;
 }
 
-const prisma = new PrismaClient({
-    datasourceUrl: tunedUrl(),
+const client = new PrismaClient({
+    datasourceUrl: datasourceUrl(),
     log: process.env.NODE_ENV === 'development'
         ? ['warn', 'error']
         : ['error']
 });
+
+// Date-only columns are cut to midnight UTC on every write (see dateOnly.js), as PostgreSQL's DATE type did.
+const prisma = client.$extends(dateOnlyExtension(Prisma));
 
 module.exports = prisma;

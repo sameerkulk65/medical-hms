@@ -41,6 +41,7 @@ router.get('/patient/:patientId', async (req, res) => {
         categories: z.string().trim().max(400).optional().transform(value => (value ? value.split(',').map(item => item.trim()).filter(Boolean) : undefined)),
         search: z.string().trim().max(100).optional(),
         status: z.enum(['AVAILABLE', 'REMOVED']).optional(),
+        includeOld: z.enum(['true', 'false']).optional().transform(value => value === 'true'),
         admissionId: z.string().uuid().optional(),
         claimId: z.string().uuid().optional(),
         patientInsuranceId: z.string().uuid().optional(),
@@ -82,6 +83,36 @@ router.post(
         res.status(201).json({ success: true, message: 'Document uploaded.', data: created });
     }
 );
+
+// Replace a document with a new file. The old one is kept as the previous version (never overwritten or deleted).
+router.post(
+    '/:id/replace',
+    preventReadOnlyWrites,
+    express.raw({ type: service.ALLOWED_MIME, limit: service.MAX_BYTES }),
+    async (req, res) => {
+        const meta = parse(z.object({
+            reason: z.string().trim().min(3, 'A reason is required').max(300),
+            title: optionalText(150)
+        }), req.query);
+
+        const created = await service.replace(
+            req.user,
+            req.params.id,
+            meta,
+            { buffer: req.body, contentType: req.headers['content-type'], fileName: req.headers['x-file-name'] },
+            req
+        );
+
+        audit(req, 'DOCUMENT_REPLACE', created.id, `Document replaced by version ${created.version}: ${meta.reason}`);
+        res.status(201).json({ success: true, message: `New version ${created.version} saved. The previous version is kept.`, data: created });
+    }
+);
+
+router.get('/:id/versions', async (req, res) => {
+    const data = await service.versions(req.user, req.params.id, req);
+
+    res.json({ success: true, data });
+});
 
 router.get('/:id', async (req, res) => {
     const detail = await service.getDetail(req.user, req.params.id, req);

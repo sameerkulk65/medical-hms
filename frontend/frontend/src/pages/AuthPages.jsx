@@ -1,6 +1,8 @@
 import { useEffect, useId, useState } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { api, describeError, API_BASE } from '../api/client';
+import hospitalLogo from '../assets/hospital-logo.webp';
+import companyLogo from '../assets/branding/company-logo-cropped.jpeg';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const passwordBytes = value => new TextEncoder().encode(value).length;
@@ -9,18 +11,9 @@ function BrandPanel({ heading, text }) {
   return (
     <div className="login-brand">
       <div className="login-brand-header">
-        <div className="login-medical-logo" role="img" aria-label="Medical cross and stethoscope">
-          <svg viewBox="0 0 120 120" aria-hidden="true">
-            <path d="M47 15h26v26h26v26H73v26H47V67H21V41h26z" fill="#08a6aa" />
-            <path d="M39 20v18c0 16 8 25 21 25s21-9 21-25V20" fill="none" stroke="#07516a" strokeWidth="7" strokeLinecap="round" />
-            <path d="M60 63v17c0 10 7 16 16 16s16-6 16-16V64" fill="none" stroke="#07516a" strokeWidth="6" strokeLinecap="round" />
-            <circle cx="92" cy="57" r="10" fill="#fff" stroke="#07516a" strokeWidth="5" />
-            <circle cx="92" cy="57" r="4" fill="#08a6aa" />
-            <path d="M60 80v8c0 12-9 20-21 20-11 0-19-7-19-17" fill="none" stroke="#07516a" strokeWidth="5" strokeLinecap="round" />
-          </svg>
-        </div>
-        <h1>Medicare</h1>
-        <p>Hospital Management System</p>
+        <img className="login-hospital-logo" src={hospitalLogo} width="135" height="135" alt="Shri Krishna Hospital, Jamkhandi" />
+        <h1>Medicare HMS</h1>
+        <p>Shri Krishna Hospital, Jamkhandi</p>
         <div className="login-heartbeat" aria-hidden="true"><span></span></div>
       </div>
 
@@ -29,7 +22,7 @@ function BrandPanel({ heading, text }) {
         <p>{text}</p>
       </div>
 
-      <small>Secure Hospital Management Platform</small>
+      <small>Designed and Developed by Neuronix Technology</small>
     </div>
   );
 }
@@ -125,6 +118,13 @@ export function LoginPage({ notice, navigate }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [rejected, setRejected] = useState(false);
+  const [portal, setPortal] = useState('staff');
+
+  function choosePortal(next) {
+    setPortal(next);
+    setError('');
+    setRejected(false);
+  }
 
   async function submit(event) {
     event.preventDefault();
@@ -137,7 +137,7 @@ export function LoginPage({ notice, navigate }) {
     setBusy(true);
 
     try {
-      await login(email.trim(), password);
+      await login(email.trim(), password, portal);
     } catch (err) {
       setError(describeError(err));
       setRejected(err.status === 401);
@@ -149,7 +149,7 @@ export function LoginPage({ notice, navigate }) {
 
   return (
     <div className="login-page">
-      <BrandPanel heading="Healthcare management, simplified." text="A smarter way to manage hospital operations, patient care and healthcare services." />
+      <BrandPanel heading="Healthcare Management Simplified..." text="A smarter way to manage hospital operations, patient care and healthcare services." />
 
       <div className="login-section">
         <form className="login-form" onSubmit={submit} noValidate>
@@ -158,6 +158,8 @@ export function LoginPage({ notice, navigate }) {
             <h2>Sign in to your account</h2>
             <p>Enter your credentials to continue.</p>
           </div>
+
+        
 
           <ServerNotice options={options} />
           {error && <div className="error" role="alert">{error}</div>}
@@ -178,8 +180,20 @@ export function LoginPage({ notice, navigate }) {
           />
 
           <PasswordField label="Password" value={password} onChange={setPassword} autoComplete="current-password" />
+          <div className="portal-selector">
+  <label htmlFor="loginPortal">Select Login Type</label>
 
-          <SubmitButton busy={busy} busyText="Signing in...">Sign In</SubmitButton>
+  <select
+    id="loginPortal"
+    value={portal}
+    onChange={(event) => choosePortal(event.target.value)}
+  >
+    <option value="staff">Staff Login</option>
+    <option value="admin">Administrator Login</option>
+  </select>
+</div>
+
+          <SubmitButton busy={busy} busyText="Signing in...">{portal === 'admin' ? 'Sign In as Admin' : 'Sign In as Staff'}</SubmitButton>
 
           <div className="auth-links">
             <button type="button" className="auth-link" onClick={() => navigate('forgot-password')}>Forgot password?</button>

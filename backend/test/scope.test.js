@@ -467,6 +467,11 @@ test('ward assignments: validation and conflicts', async () => {
         const url = `/staff/nurses/${world.EMP.N1}/wards`;
 
         assert.equal((await ha('POST', url, { wardId: world.wards.A.id })).status, 409, 'already assigned to Ward A');
+        // the database allows one open (no end date) ward assignment per nurse, so another ward is refused with a clear answer
+        const other = await ha('POST', url, { wardId: world.wards.B.id });
+
+        assert.equal(other.status, 409);
+        assert.match((await other.json()).message, /one ward at a time/);
         assert.equal((await ha('POST', `/staff/nurses/${world.EMP.N3}/wards`, { wardId: U(999) })).status, 404, 'unknown ward');
         assert.equal((await ha('POST', `/staff/nurses/${world.EMP.D1}/wards`, { wardId: world.wards.A.id })).status, 404, 'a doctor is not a nurse');
         assert.equal((await ha('POST', `/staff/nurses/${world.EMP.N_GONE}/wards`, { wardId: world.wards.A.id })).status, 409, 'resigned nurse');

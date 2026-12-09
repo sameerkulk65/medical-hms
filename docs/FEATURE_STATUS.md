@@ -6,7 +6,7 @@ An honest map of what exists. Last reviewed with the Phase 1 completion work (br
 
 | Mark | Meaning |
 |---|---|
-| **Tests** | Covered by the automated backend tests (`npm test`, 160 tests). These use an in-memory fake database, so they prove routes, permissions and business rules, **not** real PostgreSQL behaviour. |
+| **Tests** | Covered by the automated backend tests (`npm test`, 277 tests; three suites use a real temporary SQLite file). These use an in-memory fake database, so they prove routes, permissions and business rules, **not** real PostgreSQL behaviour. |
 | **UI (mock)** | The screen was opened in a browser pane against a throw-away mock API that served the built frontend. It shows the screen renders and calls the right endpoints, not that it works against real data. |
 | **Neon** | The service layer was run against the real Neon database (through scripts, during earlier phases). Nothing added in Phase 1 or later has been run against Neon: do that after restarting the backend and signing in. |
 

@@ -13,7 +13,10 @@
     "prisma:status": "prisma migrate status",
     "prisma:deploy": "prisma migrate deploy",
     "seed:system": "node prisma/seed/system-seed.js",
-    "seed:demo": "node prisma/seed/demo-data.js"
+    "seed:demo": "node prisma/seed/demo-data.js",
+    "db:check": "node scripts/check-database.js",
+    "db:backup": "node scripts/backup-database.js",
+    "sms:test": "node scripts/sms-test.js"
   },
   "keywords": [],
   "author": "",

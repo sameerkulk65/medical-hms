@@ -88,20 +88,40 @@ async function assign(req, nurseId, { wardId, fromDate, reason }) {
 
     if (!ward || !ward.isActive) throw new HttpError(404, 'Ward not found or not in use.');
 
-    const created = await prisma.$transaction(async tx => {
-        // One running assignment per nurse and ward: refuse if one has not ended before the new start.
-        const overlapping = await tx.nurseWardAssignment.findFirst({
-            where: { nurseId, wardId, OR: [{ toDate: null }, { toDate: { gt: from } }] },
-            select: { id: true }
-        });
+    const alreadyOpen = name => new HttpError(409, `This nurse is already assigned to ${name}. A nurse can be assigned to one ward at a time: end that assignment first.`);
 
-        if (overlapping) throw new HttpError(409, 'This nurse is already assigned to that ward. End the current assignment first.');
+    let created;
 
-        return tx.nurseWardAssignment.create({
-            data: { nurseId, wardId, fromDate: from, reason: reason || null },
-            include: { ward: { select: wardSelect } }
+    try {
+        created = await prisma.$transaction(async tx => {
+            // The database allows ONE open assignment (no end date) per nurse, in any ward (uq_nurse_one_open_ward).
+            // Check it here to give a clear answer; the index remains the last line of defence.
+            const open = await tx.nurseWardAssignment.findFirst({
+                where: { nurseId, toDate: null },
+                include: { ward: { select: { name: true } } }
+            });
+
+            if (open) throw alreadyOpen(open.ward ? open.ward.name : 'a ward');
+
+            // An assignment with an end date that has not passed also counts for the same ward.
+            const overlapping = await tx.nurseWardAssignment.findFirst({
+                where: { nurseId, wardId, toDate: { gt: from } },
+                select: { id: true }
+            });
+
+            if (overlapping) throw new HttpError(409, 'This nurse is already assigned to that ward for those dates. End the current assignment first.');
+
+            return tx.nurseWardAssignment.create({
+                data: { nurseId, wardId, fromDate: from, reason: reason || null },
+                include: { ward: { select: wardSelect } }
+            });
         });
-    });
+    } catch (error) {
+        // Another request got in first and the unique index refused the second assignment.
+        if (error && error.code === 'P2002') throw alreadyOpen('a ward');
+
+        throw error;
+    }
 
     await recordAudit({
         req,

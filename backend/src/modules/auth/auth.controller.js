@@ -35,9 +35,9 @@ async function login(req, res) {
         throw new HttpError(400, 'Please enter a valid email and password.');
     }
 
-    const { email, password } = validation.data;
+    const { email, password, portal } = validation.data;
 
-    const result = await authService.login(email, password, req);
+    const result = await authService.login(email, password, req, portal);
 
     setRefreshCookie(res, result.refreshToken);
 

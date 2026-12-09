@@ -1,4 +1,4 @@
-const crypto = require('crypto');
+const sqlite = require('./sqlite');
 
 // Environment helpers. Values are never printed, only variable names.
 
@@ -85,18 +85,10 @@ function missingMailSettings() {
 
 const isMailConfigured = () => missingMailSettings().length === 0;
 
-// A short, non-reversible tag of which database this process uses (host and
-// database name only). Lets you compare local and deployed environments without
-// revealing anything: equal tags mean the same database.
+// A short, non-reversible tag of which database file this process uses. Lets you compare local and deployed
+// environments without revealing the path: equal tags mean the same database file.
 function databaseFingerprint() {
-    try {
-        const url = new URL(process.env.DATABASE_URL || '');
-        const endpoint = url.hostname.replace('-pooler', '');
-
-        return crypto.createHash('sha256').update(`${endpoint}/${url.pathname}`).digest('hex').slice(0, 8);
-    } catch {
-        return null;
-    }
+    return sqlite.databaseTag(process.env.DATABASE_URL || '');
 }
 
 // Throws when a required variable is missing. Returns warning strings.
@@ -110,7 +102,24 @@ function validateEnv() {
         );
     }
 
+    // This version of the application stores everything in a local SQLite file. A PostgreSQL address left over
+    // from the earlier setup must stop the server here, before anything tries to use it.
+    if (!sqlite.isSqliteUrl(process.env.DATABASE_URL)) {
+        throw new Error(
+            'DATABASE_URL must be a SQLite file address such as file:C:/ProgramData/MedicareHMS/dev.db. ' +
+            'This version does not use PostgreSQL or Neon (the Neon settings are kept in backend/.env.neon).'
+        );
+    }
+
     const warnings = [];
+    const databaseFile = sqlite.resolveDatabasePath(process.env.DATABASE_URL);
+
+    if (sqlite.isInSyncedFolder(databaseFile)) {
+        warnings.push(
+            'The database file is inside a synced folder (OneDrive, Dropbox or similar). Sync can lock or corrupt a live ' +
+            'database file. Move it outside, for example to C:/ProgramData/MedicareHMS/dev.db, and update DATABASE_URL.'
+        );
+    }
 
     if (process.env.JWT_ACCESS_SECRET.length < 32) {
         warnings.push(

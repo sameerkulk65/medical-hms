@@ -81,7 +81,7 @@ test('billing: partial then full payment; overpayment is refused', async () => {
     const invoice = { id: UID(4), status: 'ISSUED', total: 100, amountPaid: 0, lines: [], payments: [], patient: {} };
     const payments = [];
     const fake = {
-        $queryRaw: async () => [],
+        $executeRawUnsafe: async () => 0, // write locks (utils/locks.js)
         $transaction: async fn => fn(fake),
         invoice: {
             findUnique: async () => ({ ...invoice }),
@@ -111,7 +111,7 @@ test('billing: partial then full payment; overpayment is refused', async () => {
 
 test('billing: an invoice with payments cannot be cancelled', async () => {
     const fake = {
-        $queryRaw: async () => [],
+        $executeRawUnsafe: async () => 0, // write locks (utils/locks.js)
         $transaction: async fn => fn(fake),
         invoice: { findUnique: async () => ({ id: UID(4), status: 'PARTIALLY_PAID', amountPaid: 10, payments: [{ status: 'COMPLETED' }] }) }
     };

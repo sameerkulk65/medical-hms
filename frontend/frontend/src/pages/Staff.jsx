@@ -230,6 +230,9 @@ function WardAssignments({ nurse, canManage }) {
   const [busy, setBusy] = useState('');
 
   const rows = list.data || [];
+  // The database allows one open (no end date) ward assignment per nurse.
+  const openRow = rows.find(row => row.status !== 'ended' && !row.toDate);
+  const hasOpen = Boolean(openRow);
   const taken = new Set(rows.filter(row => row.status !== 'ended').map(row => row.ward.id));
   const free = (wards.data || []).filter(ward => !taken.has(ward.id));
 
@@ -307,7 +310,13 @@ function WardAssignments({ nurse, canManage }) {
         </div>
       )}
 
-      {canManage && (
+      {canManage && hasOpen && (
+        <p className="hms-muted" style={{ marginTop: 12 }}>
+          This nurse is assigned to {openRow.ward.name} with no end date. A nurse can be assigned to one ward at a time: end that assignment to move them to another ward.
+        </p>
+      )}
+
+      {canManage && !hasOpen && (
         <form onSubmit={assign} className="hms-inline-form" style={{ marginTop: 12 }}>
           <Field label="Assign to ward">
             <select value={wardId} onChange={event => setWardId(event.target.value)}>
@@ -384,7 +393,9 @@ const EMPTY = {
 function RegisterModal({ type, onClose, onSaved }) {
   const { toast } = useFeedback();
   const departments = useAsync(() => api('/staff/departments').then(res => res.data || []), []);
-  const [form, setForm] = useState(EMPTY);
+  const isNurseForm = type === 'NURSE';
+  const wardList = useAsync(() => (isNurseForm ? api('/staff/wards').then(res => res.data || []) : Promise.resolve([])), []);
+  const [form, setForm] = useState({ ...EMPTY, wardId: '', employmentStatus: 'ACTIVE' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const isDoctor = type === 'DOCTOR';
@@ -407,7 +418,7 @@ function RegisterModal({ type, onClose, onSaved }) {
     const body = {
       employeeType: type,
       firstName: form.firstName.trim(), lastName: form.lastName.trim(), email: form.email.trim(), phone: form.phone.trim(),
-      gender: form.gender, joiningDate: form.joiningDate, status: 'ACTIVE',
+      gender: form.gender, joiningDate: form.joiningDate, status: isNurseForm ? form.employmentStatus : 'ACTIVE',
       experienceYears: Number(form.experienceYears || 0)
     };
 
@@ -422,7 +433,9 @@ function RegisterModal({ type, onClose, onSaved }) {
       ['registrationCouncil', 'opdRoom', 'bio'].forEach(key => { if (form[key].trim()) body[key] = form[key].trim(); });
     } else {
       body.availableShifts = form.availableShifts;
-      ['nursingQualification', 'nursingRegistrationNumber'].forEach(key => { if (form[key].trim()) body[key] = form[key].trim(); });
+      // The compact nurse form has one Qualification box; it fills both qualification fields.
+      if (form.qualification.trim()) body.nursingQualification = form.qualification.trim();
+      if (form.nursingRegistrationNumber.trim()) body.nursingRegistrationNumber = form.nursingRegistrationNumber.trim();
     }
 
     setBusy(true);
@@ -430,7 +443,19 @@ function RegisterModal({ type, onClose, onSaved }) {
     try {
       const res = await api('/staff', { method: 'POST', body });
 
-      toast.success(res.message || `${isDoctor ? 'Doctor' : 'Nurse'} registered.`);
+      const code = res.data?.employeeCode;
+
+      toast.success(`${isDoctor ? 'Doctor' : 'Nurse'} registered${code ? `. ID ${code}` : ''}.`);
+
+      // A ward chosen on the compact nurse form is assigned right after the record is created.
+      if (!isDoctor && form.wardId && res.data?.id) {
+        try {
+          await api(`/staff/nurses/${res.data.id}/wards`, { method: 'POST', body: { wardId: form.wardId } });
+        } catch (wardError) {
+          toast.error(`The nurse was registered, but the ward could not be assigned: ${describeError(wardError)}`);
+        }
+      }
+
       onSaved();
     } catch (err) {
       setError(describeError(err));
@@ -440,12 +465,49 @@ function RegisterModal({ type, onClose, onSaved }) {
   }
 
   return (
-    <Modal title={`Register ${isDoctor ? 'doctor' : 'nurse'}`} onClose={onClose} size="large">
+    <Modal title={`Register ${isDoctor ? 'doctor' : 'nurse'}`} onClose={onClose} size={isDoctor ? 'large' : undefined}>
       <form onSubmit={submit} noValidate>
         {error && <div className="hms-error" role="alert">{error}</div>}
         <ErrorBanner error={departments.error} />
 
         <div className="hms-form-grid">
+          {isNurseForm ? (
+            <>
+          <Field label="First name *"><input value={form.firstName} onChange={set('firstName')} /></Field>
+          <Field label="Last name *"><input value={form.lastName} onChange={set('lastName')} /></Field>
+          <Field label="Phone *"><input value={form.phone} onChange={set('phone')} /></Field>
+          <Field label="Email *"><input type="email" value={form.email} onChange={set('email')} /></Field>
+          <Field label="Department">
+            <select value={form.departmentId} onChange={set('departmentId')}>
+              <option value="">None</option>
+              {(departments.data || []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Qualification"><input value={form.qualification} onChange={set('qualification')} placeholder="e.g. GNM, B.Sc Nursing" /></Field>
+          <Field label="Assigned ward" hint="Optional. A nurse sees only the patients in this ward.">
+            <select value={form.wardId} onChange={set('wardId')}>
+              <option value="">Not assigned yet</option>
+              {(wardList.data || []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Employment status">
+            <select value={form.employmentStatus} onChange={set('employmentStatus')}>
+              {['ACTIVE', 'ON_LEAVE'].map(item => <option key={item} value={item}>{titleCase(item)}</option>)}
+            </select>
+          </Field>
+          <Field label="Shift / schedule" wide>
+            <div className="hms-inline-form">
+              {SHIFTS.map(shift => (
+                <label key={shift} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input type="checkbox" style={{ width: 'auto' }} checked={form.availableShifts.includes(shift)} onChange={() => toggleShift(shift)} />
+                  {titleCase(shift)}
+                </label>
+              ))}
+            </div>
+          </Field>
+            </>
+          ) : (
+            <>
           <Field label="First name *"><input value={form.firstName} onChange={set('firstName')} /></Field>
           <Field label="Last name *"><input value={form.lastName} onChange={set('lastName')} /></Field>
           <Field label="Email *"><input type="email" value={form.email} onChange={set('email')} /></Field>
@@ -487,10 +549,12 @@ function RegisterModal({ type, onClose, onSaved }) {
               </Field>
             </>
           )}
-          <Field label="Address" wide><textarea value={form.address} onChange={set('address')} /></Field>
+            </>
+          )}
+          {!isNurseForm && <Field label="Address" wide><textarea value={form.address} onChange={set('address')} /></Field>}
         </div>
 
-        <p className="hms-muted">Registering creates the staff record only. Create the login afterwards from the staff member's profile.</p>
+        <p className="hms-muted">The staff ID is generated automatically when you save. Registering creates the staff record only; create the login afterwards from the staff member's profile.</p>
 
         <div className="hms-modal-actions">
           <button type="button" className="hms-btn ghost" onClick={onClose}>Cancel</button>

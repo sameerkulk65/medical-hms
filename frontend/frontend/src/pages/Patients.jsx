@@ -100,10 +100,11 @@ export default function Patients({ navigate }) {
   const { toast, confirm } = useFeedback();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
+  const [filter, setFilter] = useState('ALL');
   const [editing, setEditing] = useState(undefined); // undefined: closed, null: new, object: edit
   const query = useDebounced(search);
 
-  const list = useAsync(() => api('/patients', { params: { page, limit: 15, search: query } }), [page, query]);
+  const list = useAsync(() => api('/patients', { params: { page, limit: 15, search: query, filter } }), [page, query, filter]);
   const patients = list.data?.patients || [];
 
   async function archive(patient) {
@@ -137,6 +138,11 @@ export default function Patients({ navigate }) {
       <Panel flush>
         <div className="hms-panel-body">
           <div className="hms-toolbar">
+            <div className="hms-tabs" role="tablist" aria-label="Patient filter">
+              {[['ALL', 'All'], ['RETURNING', 'Existing / Returning'], ['ADMITTED', 'Admitted'], ['OUTPATIENT', 'Outpatients']].map(([value, label]) => (
+                <button key={value} type="button" role="tab" aria-selected={filter === value} className={filter === value ? 'active' : ''} onClick={() => { setFilter(value); setPage(1); }}>{label}</button>
+              ))}
+            </div>
             <SearchBox value={search} onChange={value => { setSearch(value); setPage(1); }} placeholder="Search by name, UHID or phone" />
           </div>
           <ErrorBanner error={list.error} onRetry={list.reload} />

@@ -105,7 +105,7 @@ const accountWriteLimiter = rateLimit({
     message: { success: false, message: 'Too many account changes. Please try again later.' }
 });
 
-const accountRole = z.enum(['HOSPITAL_ADMIN', 'DOCTOR', 'NURSE', 'RECEPTIONIST', 'PHARMACIST', 'LAB_TECHNICIAN', 'ACCOUNTANT', 'HR_MANAGER']);
+const accountRole = z.enum(['HOSPITAL_ADMIN', 'DOCTOR', 'NURSE', 'RECEPTIONIST', 'PHARMACIST', 'LAB_TECHNICIAN', 'ACCOUNTANT', 'HR_MANAGER', 'HOUSEKEEPING']);
 
 const listSchema = z.object({
     type: z.enum(['DOCTOR', 'NURSE', 'LAB_TECHNICIAN', 'PHARMACIST', 'RECEPTIONIST', 'ACCOUNTANT', 'HR_STAFF', 'ADMINISTRATOR', 'DRIVER', 'SUPPORT_STAFF']).optional(),

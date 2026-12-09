@@ -9,7 +9,8 @@
     "PHARMACIST",
     "LAB_TECHNICIAN",
     "ACCOUNTANT",
-    "HR_MANAGER"
+    "HR_MANAGER",
+    "HOUSEKEEPING"
   ],
   "permissions": [
     {
@@ -381,6 +382,36 @@
       "key": "roles:manage",
       "module": "roles",
       "description": "Change role permissions, create admin accounts"
+    },
+    {
+      "key": "beds:mark_clean",
+      "module": "beds",
+      "description": "Mark a cleaned bed as available"
+    },
+    {
+      "key": "beds:request_cleaning",
+      "module": "beds",
+      "description": "Ask for a bed to be cleaned"
+    },
+    {
+      "key": "critical:read",
+      "module": "critical",
+      "description": "See critical-patient flags"
+    },
+    {
+      "key": "critical:mark",
+      "module": "critical",
+      "description": "Mark a patient critical and update the flag"
+    },
+    {
+      "key": "critical:resolve",
+      "module": "critical",
+      "description": "Resolve a critical-patient flag"
+    },
+    {
+      "key": "sms:retry",
+      "module": "critical",
+      "description": "Send the SMS alert for a critical patient again"
     }
   ],
   "matrix": {
@@ -458,7 +489,13 @@
       "audit:read": "ALL",
       "settings:hospital": "ALL",
       "settings:system": "ALL",
-      "roles:manage": "ALL"
+      "roles:manage": "ALL",
+      "beds:mark_clean": "ALL",
+      "beds:request_cleaning": "ALL",
+      "critical:read": "ALL",
+      "critical:mark": "ALL",
+      "critical:resolve": "ALL",
+      "sms:retry": "ALL"
     },
     "HOSPITAL_ADMIN": {
       "patients:read": "ALL",
@@ -522,7 +559,13 @@
       "analytics:hr": "ALL",
       "exports:data": "ALL",
       "audit:read": "ALL",
-      "settings:hospital": "ALL"
+      "settings:hospital": "ALL",
+      "beds:mark_clean": "ALL",
+      "beds:request_cleaning": "ALL",
+      "critical:read": "ALL",
+      "critical:mark": "ALL",
+      "critical:resolve": "ALL",
+      "sms:retry": "ALL"
     },
     "DOCTOR": {
       "patients:read": "ASSIGNED",
@@ -557,7 +600,10 @@
       "emergency:manage": "ALL",
       "ambulance:read": "ALL",
       "notifications:read": "OWN",
-      "analytics:clinical": "OWN"
+      "analytics:clinical": "OWN",
+      "critical:read": "ASSIGNED",
+      "critical:mark": "ASSIGNED",
+      "critical:resolve": "ASSIGNED"
     },
     "NURSE": {
       "patients:read": "ASSIGNED",
@@ -588,7 +634,10 @@
       "emergency:read": "ALL",
       "emergency:manage": "ALL",
       "ambulance:read": "ALL",
-      "notifications:read": "OWN"
+      "notifications:read": "OWN",
+      "beds:request_cleaning": "ALL",
+      "critical:read": "ASSIGNED",
+      "critical:mark": "ASSIGNED"
     },
     "RECEPTIONIST": {
       "patients:read": "ALL",
@@ -695,6 +744,11 @@
       "notifications:read": "OWN",
       "analytics:hr": "ALL",
       "exports:data": "ALL"
+    },
+    "HOUSEKEEPING": {
+      "wards:read": "ALL",
+      "beds:mark_clean": "ALL",
+      "staff:read_self": "OWN"
     }
   }
 }

@@ -15,7 +15,10 @@ const loginSchema = z.object({
     password: z
         .string()
         .min(1, 'Password is required')
-        .max(128, 'Password is too long')
+        .max(128, 'Password is too long'),
+
+    // Which sign-in page was used. Optional, so older clients keep working.
+    portal: z.enum(['admin', 'staff']).optional()
 });
 
 // Change password validation

@@ -26,24 +26,29 @@ function describeTarget() {
 
     if (!raw) fail('DATABASE_URL is not configured (backend/.env).');
 
-    let url;
+    const sqlite = require('../../src/config/sqlite');
+
+    if (!sqlite.isSqliteUrl(raw)) fail('DATABASE_URL must be a SQLite file address (file:...). Nothing was written.');
+
+    let file;
 
     try {
-        url = new URL(raw);
+        file = sqlite.resolveDatabasePath(raw).replace(/\\/g, '/');
     } catch {
-        fail('DATABASE_URL is not a valid connection URL.');
+        fail('DATABASE_URL is not a valid SQLite file address.');
     }
 
     return {
-        database: decodeURIComponent(url.pathname.replace(/^\//, '')) || '(none)',
-        // Only the provider domain is shown, never the user, password or endpoint id.
-        host: url.hostname.replace(/^[^.]+/, '***'),
-        pooled: url.hostname.includes('-pooler')
+        database: file.split('/').pop(),
+        // The folder is shown so the right file can be confirmed; there is no password in a SQLite address.
+        host: file.slice(0, file.lastIndexOf('/')) || '/',
+        pooled: false,
+        path: file
     };
 }
 
 function refuseProduction(target) {
-    const markers = [process.env.NODE_ENV, process.env.APP_ENV, process.env.VERCEL_ENV, target.database];
+    const markers = [process.env.NODE_ENV, process.env.APP_ENV, process.env.VERCEL_ENV, target.database, target.path];
 
     if (markers.some(value => /prod/i.test(String(value || '')))) {
         fail('This looks like a production environment or database. Demo data is for development only. Nothing was written.');
@@ -63,7 +68,7 @@ function ask(question) {
 
 async function confirmTarget(target, args) {
     console.log(`Target database : ${target.database}`);
-    console.log(`Server          : ${target.host}${target.pooled ? ' (pooled)' : ''}`);
+    console.log(`Folder          : ${target.host}`);
 
     if (args.includes('--yes') || args.includes('--check')) return;
 
@@ -102,7 +107,20 @@ async function main() {
     const billing = require('../../src/modules/billing/billing.service');
 
     try {
-        const admin = await prisma.userAccount.findFirst({ where: { role: { key: 'SUPER_ADMIN' } }, select: { id: true } });
+        const admin = await prisma.userAccount.findFirst({
+    where: { role: { key: 'SUPER_ADMIN' } },
+    include: {
+        role: {
+            include: {
+                permissions: {
+                    include: {
+                        permission: true
+                    }
+                }
+            }
+        }
+    }
+});
         const roleCount = await prisma.role.count();
 
         if (roleCount === 0) fail('No roles found. Run the system seed first (node prisma/seed/system-seed.js).');
@@ -124,7 +142,16 @@ async function main() {
         }
 
         // The administrator is only used to record "who created" the rows.
-        const actor = { id: admin ? admin.id : undefined, displayName: 'Demo data seed', role: 'SUPER_ADMIN', employeeId: null };
+        const actor = {
+    id: admin ? admin.id : undefined,
+    displayName: 'Demo data seed',
+    role: 'SUPER_ADMIN',
+    employeeId: null,
+    permissions: admin?.role?.permissions?.map(item => ({
+        key: item.permission.key,
+        scope: item.scope
+    })) ?? []
+};
         const tz = getHospitalTimeZone();
         const today = dayRangeInTimeZone(new Date(), tz).start;
         const at = (dayOffset, hour = 0, minute = 0) => new Date(today.getTime() + dayOffset * DAY + (hour * 60 + minute) * 60000);

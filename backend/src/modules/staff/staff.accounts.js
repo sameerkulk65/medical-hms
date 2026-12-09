@@ -30,7 +30,7 @@ const ROLES_FOR_TYPE = {
     RECEPTIONIST: SUPPORT_ROLES,
     ACCOUNTANT: SUPPORT_ROLES,
     HR_STAFF: SUPPORT_ROLES,
-    SUPPORT_STAFF: SUPPORT_ROLES,
+    SUPPORT_STAFF: [...SUPPORT_ROLES, 'HOUSEKEEPING'],
     DRIVER: []
 };
 
@@ -160,10 +160,10 @@ async function listAccounts(actor, { type, search, employeeId, page, limit }) {
         ...(employeeId ? { id: employeeId } : {}),
         ...(search ? {
             OR: [
-                { firstName: { contains: search, mode: 'insensitive' } },
-                { lastName: { contains: search, mode: 'insensitive' } },
-                { employeeCode: { contains: search, mode: 'insensitive' } },
-                { email: { contains: search, mode: 'insensitive' } }
+                { firstName: { contains: search } },
+                { lastName: { contains: search } },
+                { employeeCode: { contains: search } },
+                { email: { contains: search } }
             ]
         } : {})
     };

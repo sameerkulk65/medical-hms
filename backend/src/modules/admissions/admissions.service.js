@@ -2,6 +2,8 @@ const prisma = require('../../config/database');
 const { HttpError } = require('../../utils/http-error');
 const { newNumber } = require('../../utils/numbers');
 const { patientScopeFilter, nurseAdmissionWhere } = require('../../utils/scope');
+const { lockRow } = require('../../utils/locks');
+const { dayRangeInTimeZone } = require('../../utils/time');
 
 const TX_OPTIONS = { timeout: 20000, maxWait: 10000 };
 const OPEN_STATUSES = ['ADMITTED', 'UNDER_TREATMENT'];
@@ -103,7 +105,7 @@ async function listWards() {
                 include: {
                     allocations: {
                         where: { toAt: null },
-                        include: { admission: { select: { id: true, admissionNumber: true, patient: { select: { id: true, uhid: true, firstName: true, lastName: true } } } } }
+                        include: { admission: { select: { id: true, admissionNumber: true, admittedAt: true, admittingDoctor: doctorBrief, patient: { select: { id: true, uhid: true, firstName: true, lastName: true, gender: true, dateOfBirth: true } } } } }
                     }
                 }
             }
@@ -123,7 +125,7 @@ async function listWards() {
             roomNumber: bed.roomNumber,
             status: bed.status,
             dailyRate: bed.dailyRate,
-            occupant: bed.allocations[0] ? { admissionId: bed.allocations[0].admission.id, admissionNumber: bed.allocations[0].admission.admissionNumber, patient: bed.allocations[0].admission.patient } : null
+            occupant: bed.allocations[0] ? { admissionId: bed.allocations[0].admission.id, admissionNumber: bed.allocations[0].admission.admissionNumber, admittedAt: bed.allocations[0].admission.admittedAt, doctor: doctorName(bed.allocations[0].admission.admittingDoctor), patient: bed.allocations[0].admission.patient } : null
         }))
     }));
 }
@@ -162,15 +164,44 @@ async function createBed(wardId, data) {
     return prisma.bed.create({ data: { ...data, wardId } });
 }
 
-async function setBedStatus(bedId, status, user) {
+// A bed that is being cleaned becomes available only when housekeeping (or an administrator) says it is clean.
+// Administrators are named here as well as by permission so they keep full control before the new permission
+// has been added to an existing database.
+function mayMarkClean(user) {
+    return has(user, 'beds:mark_clean') || user.role === 'SUPER_ADMIN' || user.role === 'HOSPITAL_ADMIN';
+}
+
+function mayRequestCleaning(user) {
+    return has(user, 'beds:request_cleaning') || user.role === 'SUPER_ADMIN' || user.role === 'HOSPITAL_ADMIN';
+}
+
+// action: 'status' (the general control), 'clean' (cleaning finished) or 'request-cleaning'.
+async function setBedStatus(bedId, status, user, action = 'status') {
     return prisma.$transaction(async tx => {
-        await tx.$queryRaw`SELECT 1 FROM "beds" WHERE "id" = ${bedId}::uuid FOR UPDATE`;
+        await lockRow(tx, 'beds', bedId);
 
         const bed = await tx.bed.findUnique({ where: { id: bedId }, include: { allocations: { where: { toAt: null }, select: { id: true } } } });
 
         if (!bed) throw new HttpError(404, 'Bed not found.');
         if (bed.allocations.length > 0) {
             throw new HttpError(409, 'This bed is occupied. Transfer or discharge the patient first.');
+        }
+
+        if (action === 'clean' && bed.status !== 'CLEANING') {
+            throw new HttpError(409, 'Only a bed that is being cleaned can be marked clean.');
+        }
+
+        if (action === 'request-cleaning' && bed.status !== 'AVAILABLE') {
+            throw new HttpError(409, 'Cleaning can only be requested for an available bed.');
+        }
+
+        // Whatever the route, leaving CLEANING for AVAILABLE is housekeeping's decision.
+        if (status === 'AVAILABLE' && bed.status === 'CLEANING' && !mayMarkClean(user)) {
+            throw new HttpError(403, 'Only housekeeping or an administrator can mark a bed clean.');
+        }
+
+        if (action === 'request-cleaning' && !mayRequestCleaning(user)) {
+            throw new HttpError(403, 'You cannot request bed cleaning.');
         }
 
         if (bed.status !== status) {
@@ -186,15 +217,17 @@ async function setBedStatus(bedId, status, user) {
 
 async function summary(user, scope) {
     const where = scopeWhere(user, scope);
-    const startOfDay = new Date(new Date().setHours(0, 0, 0, 0));
+    const { start: startOfDay, end: endOfDay } = dayRangeInTimeZone();
 
-    const [admitted, treatment, dischargedToday, totalBeds, occupied, available] = await Promise.all([
+    const [admitted, treatment, dischargedToday, admittedToday, totalBeds, occupied, available, cleaning] = await Promise.all([
         prisma.admission.count({ where: { ...where, status: 'ADMITTED' } }),
         prisma.admission.count({ where: { ...where, status: 'UNDER_TREATMENT' } }),
         prisma.admission.count({ where: { ...where, dischargedAt: { gte: startOfDay } } }),
+        prisma.admission.count({ where: { ...where, admittedAt: { gte: startOfDay, lt: endOfDay } } }),
         prisma.bed.count({ where: { isActive: true } }),
         prisma.bed.count({ where: { isActive: true, status: 'OCCUPIED' } }),
-        prisma.bed.count({ where: { isActive: true, status: 'AVAILABLE', allocations: { none: { toAt: null } } } })
+        prisma.bed.count({ where: { isActive: true, status: 'AVAILABLE', allocations: { none: { toAt: null } } } }),
+        prisma.bed.count({ where: { isActive: true, status: 'CLEANING' } })
     ]);
 
     return {
@@ -202,6 +235,8 @@ async function summary(user, scope) {
         underTreatment: treatment,
         currentlyAdmitted: admitted + treatment,
         dischargedToday,
+        admittedToday,
+        cleaningBeds: cleaning,
         totalBeds,
         occupiedBeds: occupied,
         availableBeds: available,
@@ -209,8 +244,10 @@ async function summary(user, scope) {
     };
 }
 
-async function listAdmissions({ status, search, page, limit }, user, scope) {
+async function listAdmissions({ status, search, patientId, page, limit }, user, scope) {
     const where = { ...scopeWhere(user, scope) };
+
+    if (patientId) where.patientId = patientId;
     const and = [];
 
     if (status === 'ACTIVE') where.status = { in: OPEN_STATUSES };
@@ -219,10 +256,10 @@ async function listAdmissions({ status, search, page, limit }, user, scope) {
     if (search) {
         and.push({
             OR: [
-                { admissionNumber: { contains: search, mode: 'insensitive' } },
-                { patient: { uhid: { contains: search, mode: 'insensitive' } } },
-                { patient: { firstName: { contains: search, mode: 'insensitive' } } },
-                { patient: { lastName: { contains: search, mode: 'insensitive' } } }
+                { admissionNumber: { contains: search } },
+                { patient: { uhid: { contains: search } } },
+                { patient: { firstName: { contains: search } } },
+                { patient: { lastName: { contains: search } } }
             ]
         });
     }
@@ -274,7 +311,7 @@ async function createAdmission(user, scope, data, options = {}) {
 
     return prisma.$transaction(async tx => {
         // Lock the bed row, then re-check everything that decides whether it is free.
-        await tx.$queryRaw`SELECT 1 FROM "beds" WHERE "id" = ${data.bedId}::uuid FOR UPDATE`;
+        await lockRow(tx, 'beds', data.bedId);
 
         const bed = await tx.bed.findUnique({
             where: { id: data.bedId },
@@ -323,7 +360,7 @@ async function transferBed(id, user, { bedId, reason }) {
         if (!admission) throw new HttpError(404, 'Admission not found.');
         if (!OPEN_STATUSES.includes(admission.status)) throw new HttpError(409, 'Only a current admission can be moved to another bed.');
 
-        await tx.$queryRaw`SELECT 1 FROM "beds" WHERE "id" = ${bedId}::uuid FOR UPDATE`;
+        await lockRow(tx, 'beds', bedId);
 
         const target = await tx.bed.findUnique({ where: { id: bedId }, include: { ward: true, allocations: { where: { toAt: null }, select: { id: true } } } });
 
@@ -380,7 +417,7 @@ async function discharge(id, user, scope, data) {
     if (!doctor) throw new HttpError(400, 'The discharging doctor was not found.');
 
     await prisma.$transaction(async tx => {
-        await tx.$queryRaw`SELECT 1 FROM "admissions" WHERE "id" = ${id}::uuid FOR UPDATE`;
+        await lockRow(tx, 'admissions', id);
 
         const admission = await tx.admission.findUnique({ where: { id }, include: { dischargeSummary: { select: { id: true } } } });
 
@@ -439,10 +476,10 @@ async function listDischarges({ search, page, limit }, user, scope) {
                 ...(search
                     ? [{
                         OR: [
-                            { admissionNumber: { contains: search, mode: 'insensitive' } },
-                            { patient: { uhid: { contains: search, mode: 'insensitive' } } },
-                            { patient: { firstName: { contains: search, mode: 'insensitive' } } },
-                            { patient: { lastName: { contains: search, mode: 'insensitive' } } }
+                            { admissionNumber: { contains: search } },
+                            { patient: { uhid: { contains: search } } },
+                            { patient: { firstName: { contains: search } } },
+                            { patient: { lastName: { contains: search } } }
                         ]
                     }]
                     : [])

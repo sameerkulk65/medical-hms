@@ -48,6 +48,8 @@ function summariseMedicine(medicine) {
         isActive: medicine.isActive,
         category: medicine.category ? { id: medicine.category.id, name: medicine.category.name } : null,
         stock,
+        // Earliest expiry among batches that still hold stock (shown in the list so near-expiry is visible).
+        nearestExpiry: medicine.batches.filter(batch => batch.quantity > 0).reduce((first, batch) => (!first || batch.expiryDate < first ? batch.expiryDate : first), null),
         expiredQuantity: expired,
         nearExpiryQuantity: nearExpiry,
         stockStatus: stock === 0 ? 'OUT' : reorderLevel != null && stock <= reorderLevel ? 'LOW' : 'OK',
@@ -63,16 +65,18 @@ function summariseMedicine(medicine) {
     };
 }
 
-async function listMedicines({ search, status, includeInactive, page, limit }) {
+async function listMedicines({ search, status, categoryId, includeInactive, page, limit }) {
     const where = {};
+
+    if (categoryId) where.categoryId = categoryId;
 
     if (!includeInactive) where.isActive = true;
 
     if (search) {
         where.OR = [
-            { name: { contains: search, mode: 'insensitive' } },
-            { genericName: { contains: search, mode: 'insensitive' } },
-            { manufacturer: { contains: search, mode: 'insensitive' } }
+            { name: { contains: search } },
+            { genericName: { contains: search } },
+            { manufacturer: { contains: search } }
         ];
     }
 
@@ -126,6 +130,14 @@ async function listCategories() {
 
 async function createCategory(name) {
     return prisma.medicineCategory.create({ data: { name } });
+}
+
+async function renameCategory(id, name) {
+    const existing = await prisma.medicineCategory.findUnique({ where: { id }, select: { id: true } });
+
+    if (!existing) throw new HttpError(404, 'Category not found.');
+
+    return prisma.medicineCategory.update({ where: { id }, data: { name } });
 }
 
 async function createMedicine(data) {
@@ -477,6 +489,7 @@ module.exports = {
     stockSummary,
     listCategories,
     createCategory,
+    renameCategory,
     createMedicine,
     updateMedicine,
     receiveStock,

@@ -57,7 +57,8 @@ async function setup({ appointment, conflict = null, createError = null } = {}) 
     const users = [doctor, unlinkedDoctor, receptionist];
 
     const tx = {
-        $queryRaw: async () => { state.locks++; return []; },
+        // the per-doctor write lock (utils/locks.js) is a no-op UPDATE
+        $executeRawUnsafe: async () => { state.locks++; return 0; },
         patient: { findFirst: async () => ({ id: PATIENT }) },
         doctorProfile: {
             findUnique: async () => ({

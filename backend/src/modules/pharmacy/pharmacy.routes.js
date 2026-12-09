@@ -34,6 +34,7 @@ const medicineSchema = z.object({
 const listQuery = paging.extend({
     search: z.string().trim().max(100).optional(),
     status: z.enum(['LOW', 'OUT', 'NEAR_EXPIRY', 'EXPIRED']).optional(),
+    categoryId: z.string().uuid().optional(),
     includeInactive: z.enum(['true', 'false']).optional().transform(value => value === 'true')
 });
 
@@ -57,6 +58,14 @@ router.post('/categories', requirePermission('pharmacy:manage'), preventReadOnly
 
     audit(req, 'MEDICINE_CATEGORY_CREATE', 'MedicineCategory', category.id, 'Medicine category created');
     res.status(201).json({ success: true, message: 'Category created.', data: category });
+});
+
+router.patch('/categories/:id', requirePermission('pharmacy:manage'), preventReadOnlyWrites, async (req, res) => {
+    const { name } = parse(z.object({ name: text(80, 'Name') }), req.body);
+    const category = await service.renameCategory(req.params.id, name);
+
+    audit(req, 'MEDICINE_CATEGORY_RENAME', 'MedicineCategory', category.id, 'Medicine category renamed');
+    res.json({ success: true, message: 'Category renamed.', data: category });
 });
 
 router.get('/medicines', requirePermission('pharmacy:read'), async (req, res) => {

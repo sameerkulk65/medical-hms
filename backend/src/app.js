@@ -40,6 +40,8 @@ const admissionRoutes = require('./modules/admissions/admissions.routes');
 const insuranceRoutes = require('./modules/insurance/insurance.routes');
 const auditRoutes = require('./modules/audit/audit.routes');
 const emrRoutes = require('./modules/emr/emr.routes');
+const criticalRoutes = require('./modules/critical/critical.routes');
+const smsRoutes = require('./modules/sms/sms.routes');
 
 const app = express();
 
@@ -100,7 +102,7 @@ app.use('/api', rateLimit({
 
 // Health check. `modules` lists the route groups this running process has mounted,
 // so a backend that was started before a module existed is easy to spot.
-const MODULES = ['auth', 'patients', 'dashboard', 'staff', 'appointments', 'pharmacy', 'lab', 'billing', 'documents', 'admissions', 'insurance', 'audit', 'emr'];
+const MODULES = ['auth', 'patients', 'dashboard', 'staff', 'appointments', 'pharmacy', 'lab', 'billing', 'documents', 'admissions', 'insurance', 'audit', 'emr', 'critical', 'sms'];
 const startedAt = new Date().toISOString();
 
 // The configuration part of the answer holds no secrets: booleans, the cookie
@@ -134,7 +136,23 @@ app.get('/api/health', async (req, res) => {
                 prisma.$queryRaw`SELECT 1`,
                 new Promise((resolve, reject) => setTimeout(() => reject(new Error('timeout')), 15000))
             ]);
-            body.database = { reachable: true };
+            body.database = { reachable: true, engine: 'sqlite' };
+
+            // Connection settings and protections (read-only). Skipped quietly if the client cannot run them.
+            if (typeof prisma.$queryRawUnsafe === 'function') {
+                try {
+                    const { readConnectionSettings, settingsProblems } = require('./config/database.settings');
+                    const { findMissingProtections, totalMissing } = require('./config/integrity');
+                    const settings = await readConnectionSettings(prisma);
+                    const missing = await findMissingProtections(prisma);
+
+                    body.database.settings = settings;
+                    body.database.settingsOk = settingsProblems(settings).length === 0;
+                    body.database.protectionsMissing = totalMissing(missing);
+                } catch {
+                    body.database.settingsOk = null;
+                }
+            }
         } catch (error) {
             body.success = false;
             body.database = { reachable: false, reason: error.message === 'timeout' ? 'timed out' : (error.code || error.name) };
@@ -160,6 +178,8 @@ app.use('/api/admissions', admissionRoutes);
 app.use('/api/insurance', insuranceRoutes);
 app.use('/api/audit', auditRoutes);
 app.use('/api/emr', emrRoutes);
+app.use('/api/critical', criticalRoutes);
+app.use('/api/sms', smsRoutes);
 
 // Unknown API routes
 app.use('/api', notFoundHandler);

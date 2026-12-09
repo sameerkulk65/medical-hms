@@ -7,6 +7,9 @@ import PatientPicker from '../components/PatientPicker';
 import { PrescriptionSheet } from '../components/RecordSheets';
 
 const FORMS = ['TABLET', 'CAPSULE', 'SYRUP', 'INJECTION', 'OINTMENT', 'DROPS', 'INHALER', 'IV_FLUID', 'OTHER'];
+// The four categories the hospital starts with. Missing ones are offered as one-click buttons in the medicine form;
+// nothing is created until someone presses a button.
+const DEFAULT_CATEGORIES = ['General Medicines', 'Surgical Medicines and Supplies', 'Cardiac Medicines', 'Diabetes Medicines'];
 const RX_STATUS = ['ISSUED', 'PARTIALLY_DISPENSED', 'DISPENSED', 'CANCELLED'];
 
 const medicineLabel = item => [item.name, item.strength, titleCase(item.form)].filter(Boolean).join(' · ');
@@ -25,11 +28,13 @@ function MedicineModal({ medicine, onClose, onSaved }) {
 
   const set = key => event => setForm(previous => ({ ...previous, [key]: event.target.value }));
 
-  async function addCategory() {
-    if (!newCategory.trim()) return;
+  async function addCategory(preset) {
+    const name = typeof preset === 'string' ? preset : newCategory;
+
+    if (!name.trim()) return;
 
     try {
-      const res = await api('/pharmacy/categories', { method: 'POST', body: { name: newCategory.trim() } });
+      const res = await api('/pharmacy/categories', { method: 'POST', body: { name: name.trim() } });
 
       setForm(previous => ({ ...previous, categoryId: res.data.id }));
       setNewCategory('');
@@ -86,8 +91,15 @@ function MedicineModal({ medicine, onClose, onSaved }) {
           <Field label="New category">
             <div className="hms-inline-form">
               <input value={newCategory} onChange={event => setNewCategory(event.target.value)} placeholder="e.g. Antibiotics" />
-              <button type="button" className="hms-btn small ghost" onClick={addCategory}>Add</button>
+              <button type="button" className="hms-btn small ghost" onClick={() => addCategory()}>Add</button>
             </div>
+            {DEFAULT_CATEGORIES.filter(name => !(categories.data || []).some(item => item.name === name)).length > 0 && (
+              <div className="hms-inline-form" style={{ marginTop: 6 }}>
+                {DEFAULT_CATEGORIES.filter(name => !(categories.data || []).some(item => item.name === name)).map(name => (
+                  <button key={name} type="button" className="hms-btn small ghost" onClick={() => addCategory(name)}>+ {name}</button>
+                ))}
+              </div>
+            )}
           </Field>
           <Field label="Manufacturer"><input value={form.manufacturer} onChange={set('manufacturer')} /></Field>
           <Field label="Selling price (per unit)"><input type="number" min="0" step="0.01" value={form.sellingPrice} onChange={set('sellingPrice')} /></Field>
@@ -183,12 +195,14 @@ function MedicinesTab() {
   const { can } = useAuth();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
+  const [categoryId, setCategoryId] = useState('');
   const [page, setPage] = useState(1);
   const [dialog, setDialog] = useState(null);
   const query = useDebounced(search);
 
+  const categories = useAsync(() => api('/pharmacy/categories').then(res => res.data), []);
   const summary = useAsync(() => api('/pharmacy/summary').then(res => res.data), []);
-  const list = useAsync(() => api('/pharmacy/medicines', { params: { page, limit: 15, search: query, status } }), [page, query, status]);
+  const list = useAsync(() => api('/pharmacy/medicines', { params: { page, limit: 15, search: query, status, categoryId } }), [page, query, status, categoryId]);
   const rows = list.data?.data || [];
   const manage = can('pharmacy:manage');
   const refresh = () => { setDialog(null); list.reload(); summary.reload(); };
@@ -213,17 +227,21 @@ function MedicinesTab() {
               <option value="NEAR_EXPIRY">Expiring within 60 days</option>
               <option value="EXPIRED">Has expired stock</option>
             </select>
+            <select className="hms-input" style={{ width: 'auto' }} value={categoryId} onChange={event => { setCategoryId(event.target.value); setPage(1); }} aria-label="Category filter">
+              <option value="">All categories</option>
+              {(categories.data || []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
             {manage && <button type="button" className="hms-btn primary" onClick={() => setDialog({ kind: 'medicine' })}>+ Add medicine</button>}
           </div>
           <ErrorBanner error={list.error} onRetry={list.reload} />
         </div>
 
         {list.loading && !list.data ? <Spinner /> : rows.length === 0 && !list.error ? (
-          <EmptyState title={query || status ? 'No medicines match' : 'No medicines in the inventory'} hint={manage && !query && !status ? 'Add a medicine, then receive its first stock batch.' : undefined} />
+          <EmptyState title={query || status || categoryId ? 'No medicines match' : 'No medicines in the inventory'} hint={manage && !query && !status && !categoryId ? 'Add a medicine, then receive its first stock batch.' : undefined} />
         ) : (
           <div className="hms-table-wrap">
             <table className="hms-table">
-              <thead><tr><th>Medicine</th><th>Category</th><th className="num">In stock</th><th>Level</th><th className="num">Reorder at</th><th className="num">Price</th><th /></tr></thead>
+              <thead><tr><th>Medicine</th><th>Category</th><th className="num">In stock</th><th>Level</th><th className="num">Min level</th><th>Nearest expiry</th><th className="num">Price</th><th /></tr></thead>
               <tbody>
                 {rows.map(item => (
                   <tr key={item.id}>
@@ -236,6 +254,7 @@ function MedicinesTab() {
                     <td className="num">{item.stock}{item.expiredQuantity > 0 && <><br /><small className="hms-muted">{item.expiredQuantity} expired</small></>}</td>
                     <td><Badge value={item.stockStatus} /></td>
                     <td className="num">{item.reorderLevel ?? '—'}</td>
+                    <td>{item.nearestExpiry ? formatDate(item.nearestExpiry) : '—'}{item.nearExpiryQuantity > 0 && <> <Badge value="NEAR_EXPIRY" label="Near expiry" /></>}</td>
                     <td className="num">{formatMoney(item.sellingPrice)}</td>
                     <td className="actions">
                       {manage && (

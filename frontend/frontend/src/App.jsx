@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import './App.css';
 import './styles/app.css';
 import { AuthProvider, useAuth } from './auth/AuthContext';
@@ -6,19 +6,19 @@ import { getHashParams, useHashRoute } from './hooks';
 import { FeedbackProvider, EmptyState, PageHeader, Spinner } from './components/ui';
 import Layout, { NAV_ITEMS } from './components/Layout';
 import { ChangePasswordPage, ForgotPasswordPage, LoginPage, RegisterPage, ResetPasswordPage } from './pages/AuthPages';
-import Dashboard from './pages/Dashboard';
-import Patients from './pages/Patients';
-import PatientProfile from './pages/PatientProfile';
-import Appointments from './pages/Appointments';
-import Staff from './pages/Staff';
-import Pharmacy from './pages/Pharmacy';
-import Laboratory from './pages/Laboratory';
-import Billing from './pages/Billing';
-import Admissions from './pages/Admissions';
-import Discharges from './pages/Discharges';
-import Insurance from './pages/Insurance';
-import AuditLog from './pages/AuditLog';
-import Sessions from './pages/Sessions';
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Patients = lazy(() => import('./pages/Patients'));
+const PatientProfile = lazy(() => import('./pages/PatientProfile'));
+const Appointments = lazy(() => import('./pages/Appointments'));
+const Staff = lazy(() => import('./pages/Staff'));
+const Pharmacy = lazy(() => import('./pages/Pharmacy'));
+const Laboratory = lazy(() => import('./pages/Laboratory'));
+const Billing = lazy(() => import('./pages/Billing'));
+const Admissions = lazy(() => import('./pages/Admissions'));
+const Discharges = lazy(() => import('./pages/Discharges'));
+const Insurance = lazy(() => import('./pages/Insurance'));
+const AuditLog = lazy(() => import('./pages/AuditLog'));
+const Sessions = lazy(() => import('./pages/Sessions'));
 
 const AUTH_ROUTES = ['login', 'register', 'forgot-password', 'reset-password'];
 
@@ -106,7 +106,11 @@ function Shell() {
     page = <Sessions />;
   }
 
-  return <Layout route={item ? route : 'dashboard'} navigate={navigate}>{page}</Layout>;
+  return (
+    <Layout route={item ? route : 'dashboard'} navigate={navigate}>
+      <Suspense fallback={<Spinner />}>{page}</Suspense>
+    </Layout>
+  );
 }
 
 export default function App() {

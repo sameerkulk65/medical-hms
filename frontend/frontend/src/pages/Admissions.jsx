@@ -5,6 +5,7 @@ import { useAsync, useDebounced, formatDate, formatDateTime, fullName, titleCase
 import { Badge, EmptyState, ErrorBanner, Field, Modal, PageHeader, Pagination, Panel, SearchBox, Spinner, StatCard, Tabs, useFeedback } from '../components/ui';
 import PatientPicker from '../components/PatientPicker';
 import DocumentsPanel from '../components/DocumentsPanel';
+import { CriticalSection } from '../components/CriticalPanel';
 
 const SOURCES = ['OPD', 'EMERGENCY', 'REFERRAL', 'DIRECT'];
 const CONDITIONS = ['RECOVERED', 'IMPROVED', 'UNCHANGED', 'REFERRED', 'LEFT_AGAINST_ADVICE'];
@@ -358,6 +359,8 @@ export function AdmissionDetail({ admissionId, initialTab, onClose, onChanged })
                 {admission.notes && <div style={{ gridColumn: '1 / -1' }}><dt>Admission notes</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{admission.notes}</dd></div>}
               </dl>
 
+              <CriticalSection admission={admission} open={open} onChanged={onChanged} />
+
               <h4 style={{ margin: '20px 0 8px' }}>Bed history</h4>
               <div className="hms-table-wrap">
                 <table className="hms-table">
@@ -488,10 +491,24 @@ function WardModal({ ward, onClose, onSaved }) {
 const BED_TONE = { AVAILABLE: 'success', OCCUPIED: 'danger', CLEANING: 'warning', MAINTENANCE: 'neutral', RESERVED: 'info' };
 
 function WardsTab({ onOpenAdmission }) {
-  const { can } = useAuth();
+  const { user, can } = useAuth();
   const { toast } = useFeedback();
   const wards = useAsync(() => api('/admissions/wards').then(res => res.data || []), []);
   const [dialog, setDialog] = useState(null);
+  const isAdmin = user.role === 'SUPER_ADMIN' || user.role === 'HOSPITAL_ADMIN';
+  const canMarkClean = isAdmin || can('beds:mark_clean');
+  const canRequestCleaning = isAdmin || can('beds:request_cleaning');
+
+  async function bedAction(bed, path) {
+    try {
+      const res = await api(`/admissions/beds/${bed.id}/${path}`, { method: 'POST' });
+
+      toast.success(res.message);
+      wards.reload();
+    } catch (err) {
+      toast.error(err);
+    }
+  }
 
   async function setBedStatus(bed, status) {
     try {
@@ -533,7 +550,13 @@ function WardsTab({ onOpenAdmission }) {
                       <td>{bed.occupant ? <button type="button" className="hms-link" onClick={() => onOpenAdmission(bed.occupant.admissionId)}>{fullName(bed.occupant.patient)}</button> : '—'}</td>
                       <td className="num">{Number(bed.dailyRate) ? Number(bed.dailyRate).toLocaleString('en-IN') : '—'}</td>
                       <td className="actions">
-                        {can('beds:update_status') && !bed.occupant && (
+                        {!bed.occupant && bed.status === 'CLEANING' && canMarkClean && (
+                          <button type="button" className="hms-btn small primary" onClick={() => bedAction(bed, 'mark-clean')}>Mark clean</button>
+                        )}
+                        {!bed.occupant && bed.status === 'AVAILABLE' && canRequestCleaning && (
+                          <button type="button" className="hms-btn small ghost" onClick={() => bedAction(bed, 'request-cleaning')}>Request cleaning</button>
+                        )}
+                        {can('beds:update_status') && !bed.occupant && !(bed.status === 'CLEANING' && !canMarkClean) && (
                           <select className="hms-input" style={{ width: 'auto' }} value={bed.status} onChange={event => setBedStatus(bed, event.target.value)} aria-label={`Status of bed ${bed.bedNumber}`}>
                             {['AVAILABLE', 'CLEANING', 'MAINTENANCE', 'RESERVED'].map(item => <option key={item} value={item}>{titleCase(item)}</option>)}
                           </select>
