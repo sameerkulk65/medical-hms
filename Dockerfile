@@ -4,13 +4,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-cert
 WORKDIR /app
 
 COPY backend/package*.json backend/
-RUN npm --prefix backend ci
+RUN npm --prefix backend ci --include=dev
 COPY frontend/frontend/package*.json frontend/frontend/
-RUN npm --prefix frontend/frontend ci
+RUN npm --prefix frontend/frontend ci --include=dev
 
 COPY backend backend
 COPY frontend/frontend frontend/frontend
-RUN npm --prefix backend run prisma:generate && npm --prefix frontend/frontend run build
+RUN NODE_ENV=development npm --prefix backend run prisma:generate && NODE_ENV=development npm --prefix frontend/frontend run build
 
 ENV NODE_ENV=production SERVE_FRONTEND=true PORT=5000 \
     DATABASE_URL=file:/data/hms.db DOCUMENT_STORAGE_DIR=/data/documents
