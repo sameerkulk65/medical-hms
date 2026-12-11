@@ -198,6 +198,7 @@ export function CriticalList({ onOpenPatient }) {
   const rights = useCriticalRights();
   const { toast } = useFeedback();
   const [resolving, setResolving] = useState(null);
+  const [collapsed, setCollapsed] = useState(true);
   const flags = useAsync(() => (rights.read ? api('/critical', { params: { status: 'open', limit: 10 } }) : Promise.resolve(null)), [rights.read]);
 
   if (!rights.read) return null;
@@ -205,40 +206,52 @@ export function CriticalList({ onOpenPatient }) {
   const rows = flags.data?.data || [];
 
   return (
-    <section className={`critical-panel ${rows.length ? 'has-critical' : ''}`} aria-label="Critical patients">
-      <header>
+    <section className={`critical-panel ${rows.length ? 'has-critical' : ''} ${collapsed ? 'is-collapsed' : ''}`.trim()} aria-label="Critical patients">
+      <header className="critical-panel-head">
         <h3>Critical Patients {rows.length > 0 && <span className="critical-count">{flags.data.pagination?.total ?? rows.length}</span>}</h3>
+        <button
+          type="button"
+          className="hms-btn small ghost"
+          aria-expanded={!collapsed}
+          onClick={() => setCollapsed(current => !current)}
+        >
+          {collapsed ? 'Show' : 'Hide'}
+        </button>
       </header>
-      <ErrorBanner error={flags.error} onRetry={flags.reload} />
-      {flags.loading && !flags.data ? <Spinner /> : rows.length === 0 ? (
-        <p className="hms-muted" style={{ margin: 0 }}>No patients are marked critical.</p>
-      ) : (
-        <div className="hms-table-wrap">
-          <table className="hms-table compact">
-            <thead><tr><th>Patient</th><th>Condition</th><th>Severity</th><th>Doctor / Ward</th><th>WhatsApp</th><th /></tr></thead>
-            <tbody>
-              {rows.map(item => (
-                <tr key={item.id}>
-                  <td>
-                    {onOpenPatient ? <button type="button" className="hms-link" onClick={() => onOpenPatient(item.patient.id)}>{fullName(item.patient)}</button> : fullName(item.patient)}
-                    <br /><small className="hms-muted">{item.patient.uhid}</small>
-                  </td>
-                  <td>{item.condition}<br /><small className="hms-muted">since {formatDateTime(item.markedAt)}</small></td>
-                  <td><SeverityBadge severity={item.severity} /></td>
-                  <td>
-                    {item.doctor.name}
-                    <br /><small className="hms-muted">{[item.ward, item.bed].filter(Boolean).join(' · ') || '—'}</small>
-                  </td>
-                  <td><WhatsAppBadge whatsapp={item.whatsapp} /></td>
-                  <td className="actions">
-                    {rights.resend && item.whatsapp && ['FAILED', 'NOT_CONFIGURED', 'NO_MOBILE'].includes(item.whatsapp.status) && <button type="button" className="hms-btn small ghost" onClick={async () => { if (await resendAlert(item, toast)) flags.reload(); }}>Resend WhatsApp</button>}{' '}
-                    {rights.resolve && <button type="button" className="hms-btn small ghost" onClick={() => setResolving(item)}>Resolve</button>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {!collapsed && (
+        <>
+          <ErrorBanner error={flags.error} onRetry={flags.reload} />
+          {flags.loading && !flags.data ? <Spinner /> : rows.length === 0 ? (
+            <p className="hms-muted" style={{ margin: 0 }}>No patients are marked critical.</p>
+          ) : (
+            <div className="hms-table-wrap">
+              <table className="hms-table compact">
+                <thead><tr><th>Patient</th><th>Condition</th><th>Severity</th><th>Doctor / Ward</th><th>WhatsApp</th><th /></tr></thead>
+                <tbody>
+                  {rows.map(item => (
+                    <tr key={item.id}>
+                      <td>
+                        {onOpenPatient ? <button type="button" className="hms-link" onClick={() => onOpenPatient(item.patient.id)}>{fullName(item.patient)}</button> : fullName(item.patient)}
+                        <br /><small className="hms-muted">{item.patient.uhid}</small>
+                      </td>
+                      <td>{item.condition}<br /><small className="hms-muted">since {formatDateTime(item.markedAt)}</small></td>
+                      <td><SeverityBadge severity={item.severity} /></td>
+                      <td>
+                        {item.doctor.name}
+                        <br /><small className="hms-muted">{[item.ward, item.bed].filter(Boolean).join(' · ') || '—'}</small>
+                      </td>
+                      <td><WhatsAppBadge whatsapp={item.whatsapp} /></td>
+                      <td className="actions">
+                        {rights.resend && item.whatsapp && ['FAILED', 'NOT_CONFIGURED', 'NO_MOBILE'].includes(item.whatsapp.status) && <button type="button" className="hms-btn small ghost" onClick={async () => { if (await resendAlert(item, toast)) flags.reload(); }}>Resend WhatsApp</button>}{' '}
+                        {rights.resolve && <button type="button" className="hms-btn small ghost" onClick={() => setResolving(item)}>Resolve</button>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
       )}
       {resolving && <ResolveCriticalModal flag={resolving} onClose={() => setResolving(null)} onDone={() => { setResolving(null); flags.reload(); }} />}
     </section>

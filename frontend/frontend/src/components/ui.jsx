@@ -121,9 +121,9 @@ export function PageHeader({ title, subtitle, actions }) {
   );
 }
 
-export function Panel({ title, subtitle, actions, children, flush }) {
+export function Panel({ title, subtitle, actions, children, flush, className = '' }) {
   return (
-    <section className="hms-panel">
+    <section className={`hms-panel ${className}`.trim()}>
       {(title || actions) && (
         <div className="hms-panel-head">
           <div>
@@ -133,7 +133,9 @@ export function Panel({ title, subtitle, actions, children, flush }) {
           {actions && <div className="hms-page-actions">{actions}</div>}
         </div>
       )}
-      <div className={flush ? '' : 'hms-panel-body'}>{children}</div>
+      {children != null && children !== false && (
+        <div className={flush ? '' : 'hms-panel-body'}>{children}</div>
+      )}
     </section>
   );
 }

@@ -39,7 +39,7 @@ export default function DoctorNotificationsPanel({ navigate }) {
     markAllRead
   } = useNotifications();
   const [filter, setFilter] = useState('ALL');
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(true);
 
   const isDoctorUser = user?.role === 'DOCTOR' || Boolean(user?.employeeId);
   if (!hasAccess || (!isDoctorUser && counts.total === 0)) return null;
@@ -58,7 +58,8 @@ export default function DoctorNotificationsPanel({ navigate }) {
 
   return (
     <Panel
-      className={`doctor-notif-panel${counts.critical > 0 ? ' has-critical-alerts' : ''}`}
+      className={`doctor-notif-panel${collapsed ? ' is-collapsed' : ''}${counts.critical > 0 ? ' has-critical-alerts' : ''}`}
+      flush={collapsed}
       title={(
         <span className="doctor-notif-title">
           <BellRing size={16} strokeWidth={2.1} aria-hidden="true" />
@@ -73,13 +74,18 @@ export default function DoctorNotificationsPanel({ navigate }) {
       subtitle={summaryBits.length ? summaryBits.join(' · ') : 'Real-time alerts for critical flags, waiting OPD patients, due follow-ups & lab reports'}
       actions={(
         <div className="doctor-notif-actions">
-          {unreadCount > 0 && (
+          {!collapsed && unreadCount > 0 && (
             <button type="button" className="hms-btn small ghost" onClick={markAllRead}>
               <CheckCheck size={14} aria-hidden="true" />
               <span>Mark all read</span>
             </button>
           )}
-          <button type="button" className="hms-btn small ghost" onClick={() => setCollapsed(current => !current)}>
+          <button
+            type="button"
+            className="hms-btn small ghost"
+            aria-expanded={!collapsed}
+            onClick={() => setCollapsed(current => !current)}
+          >
             {collapsed ? 'Show' : 'Hide'}
           </button>
         </div>

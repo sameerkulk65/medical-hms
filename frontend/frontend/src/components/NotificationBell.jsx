@@ -90,21 +90,24 @@ export default function NotificationBell({ navigate }) {
     if (item.route && navigate) navigate(item.route);
   }
 
+  const badgeCount = counts.total || items.length;
+  const hasCriticalAlert = urgentUnreadCount > 0 || counts.critical > 0;
+
   return (
     <div className="notif-wrap" ref={wrapRef}>
       <button
         type="button"
-        className={`notif-bell-btn${urgentUnreadCount > 0 ? ' has-urgent' : ''}${open ? ' is-open' : ''}`}
-        aria-label={`Clinical notifications${unreadCount ? `, ${unreadCount} unread` : ''}`}
+        className={`notif-bell-btn${hasCriticalAlert ? ' has-urgent' : ''}${open ? ' is-open' : ''}`}
+        aria-label={`Clinical notifications${badgeCount ? `, ${badgeCount} active` : ''}`}
         aria-expanded={open}
         aria-haspopup="dialog"
         title="Clinical notifications"
         onClick={() => setOpen(current => !current)}
       >
         <Bell size={17} strokeWidth={2} aria-hidden="true" />
-        {unreadCount > 0 && (
-          <span className={`notif-count${urgentUnreadCount > 0 ? ' is-urgent' : ''}`}>
-            {unreadCount > 99 ? '99+' : unreadCount}
+        {badgeCount > 0 && (
+          <span className={`notif-count${hasCriticalAlert ? ' is-urgent' : ''}`}>
+            {badgeCount > 99 ? '+99' : `+${badgeCount}`}
           </span>
         )}
       </button>

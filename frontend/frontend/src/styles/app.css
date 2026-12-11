@@ -987,7 +987,8 @@ body {
   gap: 16px;
   align-items: start;
 }
-.dash-bottom-grid:has(> :only-child) { grid-template-columns: 1fr; }
+.dash-bottom-grid:has(> :only-child),
+.dash-bottom-grid:has(> .critical-panel.is-collapsed) { grid-template-columns: 1fr; }
 @media (max-width: 1120px) {
   .dash-bottom-grid { grid-template-columns: 1fr; }
 }
@@ -1294,7 +1295,15 @@ body {
   border-color: var(--danger);
   background: var(--danger-soft);
 }
-.critical-panel h3 { margin: 0 0 8px; font-size: 16px; color: var(--danger); }
+.critical-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.critical-panel h3 { margin: 0; font-size: 16px; color: var(--danger); }
+.critical-panel.is-collapsed .critical-panel-head { margin-bottom: 0; }
 .critical-count { display: inline-block; min-width: 22px; padding: 0 7px; margin-left: 6px; border-radius: 11px; background: var(--danger); color: #fff; font-size: 13px; text-align: center; }
 .critical-panel.has-critical .hms-table th { background: var(--danger-soft); }
 .critical-panel.has-critical .hms-table td { background: transparent; }
@@ -1441,13 +1450,18 @@ body {
   font-weight: 700;
   flex-shrink: 0;
 }
-.topbar-user-meta { display: flex; flex-direction: column; line-height: 1.15; }
-.topbar-user-meta strong { font-size: 13px; font-weight: 600; color: var(--text); }
-.topbar-user-meta small { font-size: 11px; color: var(--muted); }
+.topbar-user-meta { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; max-width: 175px; }
+.topbar-user-meta strong { font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topbar-user-meta small { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 720px) {
   .topbar-quick-btn span,
   .topbar-quick-btn kbd { display: none; }
   .topbar-quick-btn { padding: 8px; }
+}
+@media (max-width: 600px) {
+  .topbar-user-pill { padding: 4px 8px 4px 4px; gap: 6px; max-width: 145px; }
+  .topbar-avatar { width: 26px; height: 26px; font-size: 11px; }
+  .topbar-user-meta small { display: none; }
 }
 
 .quick-jump-list {
@@ -1792,23 +1806,29 @@ body {
 
 .notif-count {
   position: absolute;
-  top: -5px;
-  right: -5px;
-  min-width: 18px;
-  height: 18px;
+  top: -8px;
+  right: -8px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
   padding: 0 5px;
   border-radius: 999px;
-  background: var(--primary);
+  border: 2px solid var(--surface);
+  background: #dc2626;
   color: #ffffff;
   font-size: 11px;
-  font-weight: 700;
-  line-height: 18px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   text-align: center;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.35);
 }
 
 .notif-count.is-urgent {
-  background: var(--danger);
+  background: #dc2626;
   animation: critical-pulse 2.2s ease-out infinite;
 }
 
@@ -2031,6 +2051,10 @@ body {
 .doctor-notif-panel {
   margin-bottom: 16px;
   animation: dash-rise 0.28s ease-out both;
+}
+
+.doctor-notif-panel.is-collapsed .hms-panel-head {
+  padding: 12px 16px;
 }
 
 .doctor-notif-panel.has-critical-alerts {

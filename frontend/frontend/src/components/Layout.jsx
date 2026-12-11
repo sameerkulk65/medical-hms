@@ -31,6 +31,30 @@ import companyLogo from '../assets/branding/company-logo-cropped.jpeg';
 import { useAuth } from '../auth/AuthContext';
 import NotificationBell from './NotificationBell';
 
+const ROLE_LABELS = {
+  SUPER_ADMIN: 'Super Admin',
+  HOSPITAL_ADMIN: 'Hospital Admin',
+  DOCTOR: 'Doctor',
+  NURSE: 'Nurse',
+  RECEPTIONIST: 'Receptionist',
+  PHARMACIST: 'Pharmacist',
+  LAB_TECHNICIAN: 'Lab Technician',
+  ACCOUNTANT: 'Accountant',
+  HR_MANAGER: 'HR Manager',
+  HOUSEKEEPING: 'Housekeeping',
+  PATIENT: 'Patient'
+};
+
+function userInitials(name) {
+  const clean = String(name || '')
+    .replace(/^(Dr|Mr|Ms|Mrs|Sr)\.?\s+/i, '')
+    .trim();
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (!parts.length) return 'U';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
 // Navigation permissions
 export const NAV_ITEMS = [
   { path: 'dashboard', label: 'Dashboard', title: 'Dashboard', permission: null },
@@ -387,6 +411,21 @@ export default function Layout({ route, navigate, children }) {
             </button>
 
             <NotificationBell navigate={navigate} />
+
+            {user && (
+              <button
+                type="button"
+                className="topbar-user-pill"
+                onClick={() => go('sessions')}
+                title={`Signed in as ${user.displayName}${user.email ? ` (${user.email})` : ''} — click for My Sessions`}
+              >
+                <span className="topbar-avatar" aria-hidden="true">{userInitials(user.displayName)}</span>
+                <span className="topbar-user-meta">
+                  <strong>{user.displayName}</strong>
+                  <small>{ROLE_LABELS[user.role] || user.role}</small>
+                </span>
+              </button>
+            )}
 
             {/* Hospital Logo */}
             <div className="dashboard-medical-logo">
