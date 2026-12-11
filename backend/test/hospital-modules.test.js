@@ -1202,3 +1202,269 @@ test('pharmacy: bundle pack sizes convert received bundles and per-bundle purcha
         await server.close();
     }
 });
+
+test('dashboard followups chart and staff doctor-followups divide patient follow-ups by doctor cleanly', async () => {
+    const now = new Date();
+    const todayDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const yesterday = new Date(todayDate.getTime() - 86400000);
+    const tomorrow = new Date(todayDate.getTime() + 86400000);
+
+    const docA = {
+        id: UID(1),
+        employeeCode: 'DOC-101',
+        firstName: 'Meera',
+        lastName: 'Deshpande',
+        department: { id: UID(10), name: 'Cardiology' },
+        doctor: { specialization: 'Cardiologist', opdRoom: 'OPD-1' }
+    };
+    const docB = {
+        id: UID(2),
+        employeeCode: 'DOC-102',
+        firstName: 'Farhan',
+        lastName: 'Qureshi',
+        department: { id: UID(11), name: 'General Medicine' },
+        doctor: { specialization: 'Physician', opdRoom: 'OPD-2' }
+    };
+    const patientA = { id: UID(3), uhid: 'MRN-F01', firstName: 'Sneha', lastName: 'Patil', phone: '9876543210' };
+    const patientB = { id: UID(4), uhid: 'MRN-F02', firstName: 'Vikram', lastName: 'Singh', phone: '9876543211' };
+
+    const appointments = [{
+        id: UID(5),
+        appointmentNumber: 'APT-2026-0091',
+        type: 'FOLLOW_UP',
+        status: 'SCHEDULED',
+        scheduledStart: now,
+        doctorId: docA.id,
+        reason: 'BP review',
+        notes: null,
+        patient: patientA,
+        doctor: { specialization: 'Cardiologist', employee: docA }
+    }];
+    const prescriptions = [{
+        id: UID(6),
+        prescriptionNumber: 'RX-2026-0092',
+        followUpDate: tomorrow,
+        doctorId: docA.id,
+        diagnosis: 'Hypertension check',
+        notes: null,
+        patient: patientB,
+        doctor: { specialization: 'Cardiologist', employee: docA }
+    }];
+    const discharges = [{
+        id: UID(7),
+        followUpDate: yesterday,
+        dischargingDoctorId: docB.id,
+        followUpInstructions: 'Suture inspection',
+        finalDiagnosis: 'Post-op care',
+        admission: { admissionNumber: 'ADM-2026-0010', patient: patientB },
+        dischargingDoctor: { specialization: 'Physician', employee: docB }
+    }];
+
+    const fake = {
+        appointment: {
+            findMany: async ({ where }) => appointments.filter(item => !where.doctorId || item.doctorId === where.doctorId)
+        },
+        prescription: {
+            findMany: async ({ where }) => prescriptions.filter(item => !where.doctorId || item.doctorId === where.doctorId)
+        },
+        dischargeSummary: {
+            findMany: async ({ where }) => discharges.filter(item => !where.dischargingDoctorId || item.dischargingDoctorId === where.dischargingDoctorId)
+        },
+        employee: {
+            findMany: async ({ where }) => [docA, docB].filter(doc => !where.id || doc.id === where.id)
+        }
+    };
+
+    const admin = makeUser('HOSPITAL_ADMIN', [['patients:read', 'ALL'], ['doctors:read', 'ALL'], ['appointments:read', 'ALL']]);
+    const adminServer = await boot(admin, fake);
+
+    try {
+        const dashRes = await adminServer.call('GET', '/dashboard/followups?days=14');
+        assert.equal(dashRes.status, 200);
+        const dash = await dashRes.json();
+
+        assert.equal(dash.data.summary.total, 3);
+        assert.equal(dash.data.summary.overdue, 1);
+        assert.equal(dash.data.summary.today, 1);
+        assert.equal(dash.data.summary.upcoming, 1);
+        assert.equal(dash.data.byDay.length, 8);
+        assert.equal(dash.data.byDoctor.length, 2);
+
+        const meeraGroup = dash.data.byDoctor.find(item => item.doctorId === docA.id);
+        assert.equal(meeraGroup.total, 2);
+        assert.equal(meeraGroup.today, 1);
+        assert.equal(meeraGroup.upcoming, 1);
+
+        const farhanGroup = dash.data.byDoctor.find(item => item.doctorId === docB.id);
+        assert.equal(farhanGroup.total, 1);
+        assert.equal(farhanGroup.overdue, 1);
+
+        const staffRes = await adminServer.call('GET', '/staff/doctor-followups?days=30');
+        assert.equal(staffRes.status, 200);
+        const staffBody = await staffRes.json();
+        assert.equal(staffBody.data.byDoctor.length, 2);
+    } finally {
+        await adminServer.server.close();
+    }
+
+    const docUser = makeUser('DOCTOR', [['doctors:read', 'ALL'], ['appointments:read', 'ASSIGNED'], ['patients:read', 'ASSIGNED']], { employeeId: docB.id });
+    const docServer = await boot(docUser, fake);
+
+    try {
+        const res = await docServer.call('GET', '/staff/doctor-followups');
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        assert.equal(body.data.summary.total, 1);
+        assert.equal(body.data.byDoctor.length, 1);
+        assert.equal(body.data.byDoctor[0].doctorId, docB.id);
+    } finally {
+        await docServer.server.close();
+    }
+});
+
+test('dashboard notifications feed surfaces doctor critical alerts, waiting OPD, follow-ups and lab reports with proper scoping', async () => {
+    const now = new Date();
+    const todayDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const yesterday = new Date(todayDate.getTime() - 86400000);
+
+    const docA = { id: UID(1), firstName: 'Meera', lastName: 'Deshpande' };
+    const docB = { id: UID(2), firstName: 'Farhan', lastName: 'Qureshi' };
+    const patA = { id: UID(3), uhid: 'MRN-N01', firstName: 'Sneha', lastName: 'Patil', phone: '9876543210' };
+    const patB = { id: UID(4), uhid: 'MRN-N02', firstName: 'Vikram', lastName: 'Singh', phone: '9876543211' };
+
+    const flags = [
+        {
+            id: UID(10),
+            patientId: patA.id,
+            assignedDoctorId: docA.id,
+            condition: 'Chest pain',
+            severity: 'CRITICAL',
+            markedAt: now,
+            resolvedAt: null,
+            patient: patA,
+            admission: { bedAllocations: [{ bed: { bedNumber: 'ICU-1', ward: { name: 'ICU' } } }] },
+            assignedDoctor: { employee: docA },
+            whatsappDeliveries: [{ status: 'SENT' }]
+        },
+        {
+            id: UID(11),
+            patientId: patB.id,
+            assignedDoctorId: docB.id,
+            condition: 'High fever',
+            severity: 'WARNING',
+            markedAt: now,
+            resolvedAt: null,
+            patient: patB,
+            admission: { bedAllocations: [{ bed: { bedNumber: 'GW-2', ward: { name: 'General Ward' } } }] },
+            assignedDoctor: { employee: docB },
+            whatsappDeliveries: []
+        }
+    ];
+
+    const appointments = [
+        {
+            id: UID(12),
+            appointmentNumber: 'APT-N1',
+            patientId: patA.id,
+            doctorId: docA.id,
+            type: 'CONSULTATION',
+            status: 'CHECKED_IN',
+            scheduledStart: now,
+            reason: 'ECG check',
+            patient: patA,
+            doctor: { employee: docA }
+        },
+        {
+            id: UID(13),
+            appointmentNumber: 'APT-N2',
+            patientId: patB.id,
+            doctorId: docB.id,
+            type: 'FOLLOW_UP',
+            status: 'SCHEDULED',
+            scheduledStart: now,
+            reason: 'Routine check',
+            patient: patB,
+            doctor: { employee: docB }
+        }
+    ];
+
+    const discharges = [{
+        id: UID(14),
+        followUpDate: yesterday,
+        dischargingDoctorId: docA.id,
+        followUpInstructions: 'Review BP',
+        finalDiagnosis: 'Hypertension',
+        admission: { admissionNumber: 'ADM-N1', patient: patA },
+        dischargingDoctor: { employee: docA }
+    }];
+
+    const labOrders = [{
+        id: UID(15),
+        orderNumber: 'LAB-N1',
+        priority: 'URGENT',
+        status: 'COMPLETED',
+        orderedAt: now,
+        completedAt: now,
+        orderedById: docA.id,
+        patient: patA,
+        items: [{ test: { name: 'Troponin I' }, result: { flag: 'HIGH', verifiedAt: now } }]
+    }];
+
+    const fake = {
+        patientCriticalFlag: {
+            findMany: async ({ where }) => {
+                if (where.OR) return flags.filter(f => where.OR.some(cond => cond.assignedDoctorId && f.assignedDoctorId === cond.assignedDoctorId));
+                return flags;
+            }
+        },
+        appointment: {
+            findMany: async ({ where }) => appointments.filter(a => (!where.doctorId || a.doctorId === where.doctorId) && (!where.type || a.type === where.type))
+        },
+        prescription: { findMany: async () => [] },
+        dischargeSummary: {
+            findMany: async ({ where }) => discharges.filter(d => !where.dischargingDoctorId || d.dischargingDoctorId === where.dischargingDoctorId)
+        },
+        employee: { findMany: async () => [docA, docB] },
+        labOrder: {
+            findMany: async ({ where }) => labOrders.filter(o => !where.OR || where.OR.some(cond => cond.orderedById && o.orderedById === cond.orderedById))
+        }
+    };
+
+    const docUser = makeUser('DOCTOR', [
+        ['critical:read', 'ASSIGNED'],
+        ['appointments:read', 'ASSIGNED'],
+        ['patients:read', 'ASSIGNED'],
+        ['lab:read', 'ASSIGNED'],
+        ['notifications:read', 'OWN']
+    ], { employeeId: docA.id });
+    const docServer = await boot(docUser, fake);
+
+    try {
+        const res = await docServer.call('GET', '/dashboard/notifications');
+        assert.equal(res.status, 200);
+        const body = await res.json();
+
+        assert.equal(body.data.restricted, false);
+        assert.equal(body.data.counts.critical, 1);
+        assert.equal(body.data.counts.appointments, 1);
+        assert.equal(body.data.counts.followups, 1);
+        assert.equal(body.data.counts.lab, 1);
+        assert.equal(body.data.items[0].category, 'CRITICAL');
+        assert.ok(body.data.items.every(item => item.patientId === patA.id));
+    } finally {
+        await docServer.server.close();
+    }
+
+    const restricted = makeUser('PATIENT', []);
+    const restrictedServer = await boot(restricted, fake);
+
+    try {
+        const res = await restrictedServer.call('GET', '/dashboard/notifications');
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        assert.equal(body.data.restricted, true);
+        assert.deepEqual(body.data.items, []);
+    } finally {
+        await restrictedServer.server.close();
+    }
+});

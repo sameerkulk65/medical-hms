@@ -492,7 +492,12 @@ export default function NurseDutyChart({ navigate }) {
                       <span>
                         <strong>{shift.label}</strong>
                         <small className="hms-muted"> {shift.hours}</small>
-                        {active && <span className="hms-badge success" style={{ marginLeft: 6 }}>Active</span>}
+                        {active && (
+                          <span className="hms-badge success shift-active-badge" style={{ marginLeft: 6 }}>
+                            <span className="shift-live-dot" aria-hidden="true" />
+                            Active
+                          </span>
+                        )}
                       </span>
                       <strong>{shift.total} nurse{shift.total === 1 ? '' : 's'}</strong>
                     </div>
@@ -523,7 +528,10 @@ export default function NurseDutyChart({ navigate }) {
                       <div className="duty-shift-head">
                         <span>{shift.label}</span>
                         {isToday && currentShift === shift.key && (
-                          <span className="hms-badge success">Active</span>
+                          <span className="hms-badge success shift-active-badge">
+                            <span className="shift-live-dot" aria-hidden="true" />
+                            Active
+                          </span>
                         )}
                       </div>
                       <small className="hms-muted">{shift.hours}</small>

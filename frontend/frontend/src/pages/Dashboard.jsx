@@ -1,7 +1,9 @@
 import { useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useAsync, formatMoney, fullName } from '../hooks';
+import { triggerNotificationsRefresh } from '../notifications';
 import {
   Badge,
   EmptyState,
@@ -14,7 +16,9 @@ import {
 
 import BedMap, { bedCounts } from '../components/BedMap';
 import { CriticalList } from '../components/CriticalPanel';
+import DoctorNotificationsPanel from '../components/DoctorNotificationsPanel';
 import NurseDutyChart from '../components/NurseDutyChart';
+import FollowUpChart from '../components/FollowUpChart';
 
 function todayRange() {
   const start = new Date();
@@ -58,6 +62,7 @@ function AdvertisementTicker() {
 export default function Dashboard({ navigate }) {
   const { user, can } = useAuth();
   const [showMap, setShowMap] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   const overview = useAsync(
     () => api('/dashboard').then(res => res.data),
@@ -130,13 +135,20 @@ export default function Dashboard({ navigate }) {
   const appointments = today.data?.data || [];
   const counts = bedCounts(wards.data);
 
-  const refreshAll = () => {
-    overview.reload();
-    if (can('appointments:read')) today.reload();
-    if (can('pharmacy:read')) pharmacy.reload();
-    if (can('billing:read')) billing.reload();
-    if (can('admissions:read')) admissions.reload();
-    if (can('wards:read')) wards.reload();
+  const refreshAll = async () => {
+    setRefreshing(true);
+    try {
+      const jobs = [overview.reload()];
+      if (can('appointments:read')) jobs.push(today.reload());
+      if (can('pharmacy:read')) jobs.push(pharmacy.reload());
+      if (can('billing:read')) jobs.push(billing.reload());
+      if (can('admissions:read')) jobs.push(admissions.reload());
+      if (can('wards:read')) jobs.push(wards.reload());
+      triggerNotificationsRefresh();
+      await Promise.allSettled(jobs);
+    } finally {
+      window.setTimeout(() => setRefreshing(false), 320);
+    }
   };
 
   const alertTotal = pharmacy.data
@@ -220,10 +232,14 @@ export default function Dashboard({ navigate }) {
             Finance &amp; Billing
           </button>
         )}
-        <button type="button" className="dash-quick-btn dash-quick-refresh" onClick={refreshAll}>
-          Refresh data
+        <button type="button" className="dash-quick-btn dash-quick-refresh" onClick={refreshAll} disabled={refreshing}>
+          <RefreshCw size={14} className={refreshing ? 'is-spinning' : ''} aria-hidden="true" />
+          <span>{refreshing ? 'Refreshing…' : 'Refresh data'}</span>
         </button>
       </div>
+
+      {/* Live Clinical & Doctor Notifications */}
+      <DoctorNotificationsPanel navigate={navigate} />
 
       {/* Dashboard modules: Top 3-column overview row */}
       <div className="dash-grid">
@@ -411,6 +427,9 @@ export default function Dashboard({ navigate }) {
         <CriticalList onOpenPatient={id => navigate(`patients/${id}`)} />
         <NurseDutyChart navigate={navigate} />
       </div>
+
+      {/* Patient Follow-Up Chart Card */}
+      <FollowUpChart navigate={navigate} />
 
       {!can('patients:read') &&
         !can('appointments:read') &&

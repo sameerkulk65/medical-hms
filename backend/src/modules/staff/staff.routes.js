@@ -24,6 +24,7 @@ const {
 
 const router = express.Router();
 const nurseSchedule = require('./nurseSchedule.service');
+const followups = require('../dashboard/followup.service');
 
 // A malformed id is refused before it reaches the database.
 router.param('id', validateUuidParam);
@@ -382,5 +383,36 @@ router.patch(
         });
     }
 );
+
+router.get('/doctor-followups', async (req, res) => {
+    const allowed = ['SUPER_ADMIN', 'HOSPITAL_ADMIN'].includes(req.user.role) ||
+        req.user.permissions.some(item => ['doctors:read', 'staff:read', 'appointments:read'].includes(item.key));
+
+    if (!allowed) {
+        recordAudit({
+            req,
+            action: 'PERMISSION_DENIED',
+            entityType: 'Permission',
+            summary: `${req.method} ${req.baseUrl}${req.path} needs doctors:read`
+        });
+
+        return res.status(403).json({
+            success: false,
+            message: 'You do not have permission to view doctor follow-ups.'
+        });
+    }
+
+    const query = parse(z.object({
+        days: z.coerce.number().int().min(1).max(90).default(30),
+        doctorId: z.string().uuid().optional()
+    }).strict(), req.query);
+
+    const data = await followups.getPatientFollowUps(req.user, {
+        days: query.days,
+        doctorId: query.doctorId
+    });
+
+    res.json({ success: true, data });
+});
 
 module.exports = router;

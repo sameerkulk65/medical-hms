@@ -16,7 +16,6 @@ export const DEFAULT_HOSPITAL = {
   address: 'Near Bus Stand, Main Road, Jamakhandi, Dist. Bagalkot, Karnataka - 587301',
   phone: '+91 98765 43210',
   email: 'billing@shrikrishnahospital.in',
-  taxNumber: '29AABCS1234F1Z5',
   website: 'www.shrikrishnahospital.in',
   emergencyPhone: '+91 98765 00108',
   opdTimings: 'Mon–Sat, 10:00 AM – 2:00 PM & 5:00 PM – 8:30 PM'
@@ -89,7 +88,7 @@ function Sheet({ title, heading, docKey, docLabel, printTitle, onClose, hideHead
                 <h2 style={{ margin: 0, color: '#073b55', textTransform: 'uppercase' }}>{hospital.name}</h2>
                 {hospital.address && <div style={{ fontSize: 12, color: '#334' }}>{hospital.address}</div>}
                 <div style={{ fontSize: 12, color: '#334' }}>
-                  {[hospital.phone ? `Ph: ${hospital.phone}` : null, hospital.email, hospital.taxNumber ? `GSTIN: ${hospital.taxNumber}` : null].filter(Boolean).join(' · ')}
+                  {[hospital.phone ? `Ph: ${hospital.phone}` : null, hospital.email].filter(Boolean).join(' · ')}
                 </div>
               </div>
             </div>
@@ -372,7 +371,7 @@ export function InvoiceSheet({ invoice, onClose }) {
           <div>
             <h2 style={{ margin: 0, color: '#073b55', textTransform: 'uppercase', letterSpacing: 0.5 }}>{hospital.name}</h2>
             <div style={{ fontSize: 12.5, color: '#334' }}>
-              GSTIN: <strong>{hospital.taxNumber || DEFAULT_HOSPITAL.taxNumber}</strong> · Reg. No.: <strong>{hospital.legalName || DEFAULT_HOSPITAL.legalName}</strong>
+              <strong>Dr. Abhishek Kulkarni</strong> · Reg. No.: <strong>{hospital.legalName || DEFAULT_HOSPITAL.legalName}</strong>
             </div>
             {doctorDisplay && <div style={{ fontSize: 12.5, color: '#334' }}>{doctorDisplay}</div>}
           </div>
@@ -391,9 +390,9 @@ export function InvoiceSheet({ invoice, onClose }) {
             <td style={{ ...body, width: '50%' }}>
               <div style={{ fontWeight: 700, color: '#073b55', marginBottom: 4 }}>From</div>
               <div><strong>{hospital.name}</strong></div>
+              <div><strong>Dr. Abhishek Kulkarni</strong></div>
               {doctorDisplay && <div>{doctorDisplay}</div>}
               {consultingDoctor?.department && <div>Department of {consultingDoctor.department}</div>}
-              <div>GSTIN: {hospital.taxNumber || DEFAULT_HOSPITAL.taxNumber}</div>
               {hospital.email && <div>{hospital.email}</div>}
               {hospital.phone && <div>{hospital.phone}</div>}
               {hospital.address && <div>{hospital.address}</div>}

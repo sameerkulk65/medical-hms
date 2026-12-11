@@ -279,7 +279,7 @@ export function DischargeSummaryModal({ admissionId, autoDownload = false, onClo
                   <h2 style={{ margin: 0, color: '#073b55', textTransform: 'uppercase' }}>{data.hospital.name || DEFAULT_HOSPITAL.name}</h2>
                   <div style={{ fontSize: 12, color: '#334' }}>{data.hospital.address || DEFAULT_HOSPITAL.address}</div>
                   <div style={{ fontSize: 12, color: '#334' }}>
-                    Ph: {data.hospital.phone || DEFAULT_HOSPITAL.phone} · Reg. No.: {data.hospital.legalName || DEFAULT_HOSPITAL.legalName} · GSTIN: {data.hospital.taxNumber || DEFAULT_HOSPITAL.taxNumber}
+                    Ph: {data.hospital.phone || DEFAULT_HOSPITAL.phone} · Reg. No.: {data.hospital.legalName || DEFAULT_HOSPITAL.legalName}
                   </div>
                 </div>
               </div>

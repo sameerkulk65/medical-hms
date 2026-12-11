@@ -29,6 +29,7 @@ import hospitalLogo from '../assets/shri-krishna-logo.jpeg';
 import companyLogo from '../assets/branding/company-logo-cropped.jpeg';
 
 import { useAuth } from '../auth/AuthContext';
+import NotificationBell from './NotificationBell';
 
 // Navigation permissions
 export const NAV_ITEMS = [
@@ -384,6 +385,8 @@ export default function Layout({ route, navigate, children }) {
               <span>Quick jump</span>
               <kbd>Ctrl K</kbd>
             </button>
+
+            <NotificationBell navigate={navigate} />
 
             {/* Hospital Logo */}
             <div className="dashboard-medical-logo">

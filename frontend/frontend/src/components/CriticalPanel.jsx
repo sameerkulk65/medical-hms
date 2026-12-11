@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api, describeError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useAsync, formatDateTime, fullName } from '../hooks';
+import { triggerNotificationsRefresh } from '../notifications';
 import { ErrorBanner, Field, Modal, Spinner, useFeedback } from './ui';
 
 // What the signed-in user may do with critical flags. The server checks the same rules on every request.
@@ -61,6 +62,7 @@ export function MarkCriticalModal({ admission, flag, onClose, onDone }) {
         : await api('/critical', { method: 'POST', body: { admissionId: admission.id, condition: form.condition.trim(), severity: form.severity } });
 
       toast.success(res.message);
+      triggerNotificationsRefresh();
       onDone(res.data);
     } catch (err) {
       setError(describeError(err));
@@ -105,6 +107,7 @@ export function ResolveCriticalModal({ flag, onClose, onDone }) {
       const res = await api(`/critical/${flag.id}/resolve`, { method: 'POST', body: note.trim() ? { note: note.trim() } : {} });
 
       toast.success(res.message);
+      triggerNotificationsRefresh();
       onDone(res.data);
     } catch (err) {
       setError(describeError(err));
@@ -133,6 +136,7 @@ export async function resendAlert(flag, toast) {
     const res = await api(`/critical/${flag.id}/resend-whatsapp`, { method: 'POST' });
 
     toast.success(res.message);
+    triggerNotificationsRefresh();
     return true;
   } catch (err) {
     toast.error(err);

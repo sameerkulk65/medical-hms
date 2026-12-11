@@ -527,7 +527,7 @@ async function getDischargeSummary(admissionId, user, scope) {
 
     const summary = admission.dischargeSummary;
     const [settings, vitals] = await Promise.all([
-        prisma.hospitalSettings.findFirst({ select: { name: true, legalName: true, address: true, phone: true, email: true, taxNumber: true } }).catch(() => null),
+        prisma.hospitalSettings.findFirst({ select: { name: true, legalName: true, address: true, phone: true, email: true } }).catch(() => null),
         prisma.vitalSign?.findFirst
             ? prisma.vitalSign.findFirst({
                 where: { patientId: admission.patientId },
@@ -542,8 +542,7 @@ async function getDischargeSummary(admissionId, user, scope) {
             legalName: 'KPME/BGK/2026/00123',
             address: 'Near Bus Stand, Main Road, Jamakhandi, Dist. Bagalkot, Karnataka - 587301',
             phone: '+91 98765 43210',
-            email: 'billing@shrikrishnahospital.in',
-            taxNumber: '29AABCS1234F1Z5'
+            email: 'billing@shrikrishnahospital.in'
         },
         admission: present(admission),
         vitals: vitals ? {

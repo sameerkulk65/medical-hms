@@ -88,9 +88,9 @@ function Shell() {
   } else if (route === 'appointments') {
     page = <Patients navigate={navigate} initialSection="appointments" />;
   } else if (route === 'doctors') {
-    page = <Staff key="doctors" type="DOCTOR" />;
+    page = <Staff key={`doctors-${segments[1] || 'directory'}`} type="DOCTOR" initialTab={segments[1] === 'followups' ? 'followups' : 'directory'} navigate={navigate} />;
   } else if (route === 'nurses') {
-    page = <Staff key="nurses" type="NURSE" />;
+    page = <Staff key="nurses" type="NURSE" navigate={navigate} />;
   } else if (route === 'pharmacy') {
     page = <Pharmacy />;
   } else if (route === 'laboratory') {

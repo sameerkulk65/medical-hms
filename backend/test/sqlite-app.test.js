@@ -797,3 +797,175 @@ test('patient registration with initial appointment is atomic, and staff registr
         assert.equal(badRes.status, 400, JSON.stringify(badStaff));
     }
 });
+
+test('end-to-end real SQLite workflow: pharmacy bundles, lab report-only doctor view, document categories, and follow-ups by doctor', async () => {
+    const admin = await app.admin();
+    const docEmp = await app.createDoctor();
+    const labEmp = await app.prisma.employee.create({
+        data: {
+            employeeCode: uniq('LABE'),
+            type: 'OTHER',
+            firstName: 'Kavita',
+            lastName: uniq('Tech'),
+            email: `${uniq('lab')}@hospital.test`,
+            phone: '9876501122',
+            joiningDate: new Date('2026-01-01T00:00:00Z')
+        }
+    });
+
+    const docEmail = `${uniq('doc')}@gmail.com`;
+    const labEmail = `${uniq('tech')}@gmail.com`;
+    await app.createUser({ role: 'DOCTOR', email: docEmail, employeeId: docEmp.id });
+    await app.createUser({ role: 'LAB_TECHNICIAN', email: labEmail, employeeId: labEmp.id });
+
+    // Portal enforcement check on real login route: Doctor cannot enter via Admin portal
+    const wrongPortal = await fetch(`${app.server.base}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: docEmail, password: app.PASSWORD, portal: 'admin' })
+    });
+    assert.equal(wrongPortal.status, 401);
+
+    const docSession = await app.signIn(docEmail);
+    const labSession = await app.signIn(labEmail);
+
+    // 1. Register patient + Follow-Up appointment
+    const followUpStart = new Date(Date.now() + 2 * 86400000);
+    const followUpEnd = new Date(followUpStart.getTime() + 30 * 60000);
+    const patRes = await admin.call('POST', '/patients', {
+        firstName: 'Aarav',
+        lastName: 'Kulkarni',
+        gender: 'MALE',
+        phone: '9876543219',
+        email: `${uniq('aarav')}@gmail.com`,
+        appointment: {
+            doctorId: docEmp.id,
+            type: 'FOLLOW_UP',
+            scheduledStart: followUpStart.toISOString(),
+            scheduledEnd: followUpEnd.toISOString(),
+            reason: 'Cardiology follow-up'
+        }
+    });
+    assert.equal(patRes.status, 201, patRes.text);
+    const patient = patRes.body.patient;
+
+    // 2. Pharmacy category + bundle medicine + bundle stock receipt + prescription with followUpDate
+    const catRes = await admin.call('POST', '/pharmacy/categories', { name: `Tablets ${uniq('cat')}` });
+    assert.equal(catRes.status, 201, catRes.text);
+
+    const medRes = await admin.call('POST', '/pharmacy/medicines', {
+        name: `Azithromycin ${uniq('m')}`,
+        strength: '500 mg',
+        form: 'TABLET',
+        categoryId: catRes.body.data.id,
+        sellingPrice: 20,
+        packSize: 15,
+        packUnit: 'Strip',
+        reorderLevel: 15
+    });
+    assert.equal(medRes.status, 201, medRes.text);
+    const medId = medRes.body.data.id;
+
+    const futureExp = new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10);
+    const stockRes = await admin.call('POST', `/pharmacy/medicines/${medId}/stock`, {
+        batchNumber: uniq('B'),
+        expiryDate: futureExp,
+        bundles: 3,
+        unitsPerBundle: 15,
+        pricePerBundle: 225
+    });
+    assert.equal(stockRes.status, 201, stockRes.text);
+    assert.equal(stockRes.body.data.quantity, 45);
+    assert.equal(Number(stockRes.body.data.purchasePrice), 15);
+
+    const rxFollowUp = new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10);
+    const rxRes = await docSession.call('POST', '/pharmacy/prescriptions', {
+        patientId: patient.id,
+        diagnosis: 'Throat infection review',
+        followUpDate: rxFollowUp,
+        items: [{ medicineId: medId, dosage: '1 tablet', frequency: 'Once daily', durationDays: 5, quantity: 5 }]
+    });
+    assert.equal(rxRes.status, 201, rxRes.text);
+
+    const medList = await docSession.call('GET', '/pharmacy/medicines', undefined);
+    const medItem = medList.body.data.find(item => item.id === medId);
+    assert.equal(medItem.stock, 45);
+    assert.equal(medItem.packSize, 15);
+    assert.equal(medItem.bundlesInStock, 3);
+    assert.equal(medItem.bundleSellingPrice, 300);
+
+    // 3. Laboratory: Doctor orders, Tech collects + results + verifies + invoices; Doctor sees reports ONLY
+    const labCatRes = await labSession.call('POST', '/lab/categories', { name: `Pathology ${uniq('lc')}` });
+    assert.equal(labCatRes.status, 201, labCatRes.text);
+    const labTestRes = await labSession.call('POST', '/lab/tests', {
+        code: uniq('CBC').toUpperCase(),
+        name: 'Complete Blood Count',
+        categoryId: labCatRes.body.data.id,
+        price: 350,
+        unit: 'g/dL',
+        referenceRange: '12-16'
+    });
+    assert.equal(labTestRes.status, 201, labTestRes.text);
+
+    const orderRes = await docSession.call('POST', '/lab/orders', {
+        patientId: patient.id,
+        priority: 'ROUTINE',
+        testIds: [labTestRes.body.data.id]
+    });
+    assert.equal(orderRes.status, 201, orderRes.text);
+    const orderId = orderRes.body.data.id;
+    const itemId = orderRes.body.data.items[0].id;
+
+    assert.equal((await labSession.call('POST', `/lab/orders/${orderId}/collect-sample`, {})).status, 200);
+    assert.equal((await labSession.call('POST', `/lab/items/${itemId}/result`, { value: '14.2', flag: 'NORMAL' })).status, 200);
+    assert.equal((await labSession.call('POST', `/lab/items/${itemId}/verify`)).status, 200);
+
+    const invRes = await labSession.call('POST', `/lab/orders/${orderId}/invoice`, {});
+    assert.equal(invRes.status, 201, invRes.text);
+    const labInvId = invRes.body.data.invoice.id;
+
+    // Doctor sees VERIFIED report results cleanly, ZERO invoice/amount, and 403 on lab invoices
+    const docOrders = await docSession.call('GET', '/lab/orders');
+    assert.equal(docOrders.status, 200);
+    const seenOrder = docOrders.body.data.find(row => row.id === orderId);
+    assert.equal(seenOrder.reportStatus, 'VERIFIED');
+    assert.equal(seenOrder.items[0].result.value, '14.2');
+    assert.equal(seenOrder.invoice, null);
+    assert.equal(seenOrder.totalAmount, null);
+
+    const docLabSummary = await docSession.call('GET', '/lab/summary');
+    assert.equal(docLabSummary.status, 200);
+    assert.equal(docLabSummary.body.data.revenueToday, null);
+
+    assert.equal((await docSession.call('POST', `/lab/orders/${orderId}/invoice`, {})).status, 403);
+    assert.equal((await docSession.call('GET', `/lab/invoices/${labInvId}`)).status, 403);
+
+    // 4. Dynamic document categories & Printed tracking
+    const customCatRes = await admin.call('POST', '/documents/categories', { label: `ECG Strip ${uniq('dc')}` });
+    assert.equal(customCatRes.status, 201, customCatRes.text);
+    const printedRes = await admin.call('POST', '/dashboard/printed', { docKey: `lab:${orderId}`, label: 'Lab Report' });
+    assert.equal(printedRes.status, 200);
+    const printedCheck = await admin.call('GET', `/dashboard/printed?keys=lab:${orderId}`);
+    assert.ok(printedCheck.body.data.printed[`lab:${orderId}`]);
+
+    // 5. Real SQLite Follow-Up Chart (Dashboard) & Patient Follow-Ups Divided by Doctor (Staff)
+    const dashFollowUps = await admin.call('GET', '/dashboard/followups?days=14');
+    assert.equal(dashFollowUps.status, 200, dashFollowUps.text);
+    assert.ok(dashFollowUps.body.data.summary.total >= 2);
+    assert.equal(dashFollowUps.body.data.byDay.length, 8);
+    const docGroup = dashFollowUps.body.data.byDoctor.find(group => group.doctorId === docEmp.id);
+    assert.ok(docGroup);
+    assert.ok(docGroup.items.some(item => item.source === 'APPOINTMENT' && item.patient.id === patient.id));
+    assert.ok(docGroup.items.some(item => item.source === 'PRESCRIPTION' && item.patient.id === patient.id));
+
+    const staffFollowUps = await docSession.call('GET', '/staff/doctor-followups?days=30');
+    assert.equal(staffFollowUps.status, 200, staffFollowUps.text);
+    assert.equal(staffFollowUps.body.data.byDoctor.length, 1);
+    assert.equal(staffFollowUps.body.data.byDoctor[0].doctorId, docEmp.id);
+
+    // 6. Real SQLite Doctor Notifications feed
+    const docNotifs = await docSession.call('GET', '/dashboard/notifications');
+    assert.equal(docNotifs.status, 200, docNotifs.text);
+    assert.equal(docNotifs.body.data.restricted, false);
+    assert.ok(docNotifs.body.data.items.some(item => item.category === 'LAB' && item.patientId === patient.id));
+});

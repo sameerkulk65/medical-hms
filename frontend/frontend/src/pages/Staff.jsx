@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext';
 import { useAsync, useDebounced, formatDate, formatDateTime, formatMoney, fullName, titleCase } from '../hooks';
 import { Badge, EmptyState, ErrorBanner, Field, Modal, PageHeader, Panel, SearchBox, Spinner, StatCard, Tabs, useFeedback } from '../components/ui';
 import NurseDutyChart from '../components/NurseDutyChart';
+import DoctorFollowUps from '../components/DoctorFollowUps';
 import { GMAIL_PATTERN, NAME_PATTERN, PHONE_10_PATTERN, onlyNameChars, onlyTenDigits } from '../utils/validation';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -798,12 +799,12 @@ function EditStaffModal({ member, onClose, onSaved }) {
   );
 }
 
-export default function Staff({ type }) {
+export default function Staff({ type, initialTab = 'directory', navigate }) {
   const { can, user } = useAuth();
   // The server enforces this too; here it only decides which buttons to show.
   const isStaffAdmin = ADMIN_ROLES.includes(user.role);
   const isDoctor = type === 'DOCTOR';
-  const [tab, setTab] = useState('directory');
+  const [tab, setTab] = useState(initialTab);
   const [search, setSearch] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -893,15 +894,17 @@ export default function Staff({ type }) {
         />
       </div>
 
-      {!isDoctor && (
-        <Tabs
-          value={tab}
-          onChange={setTab}
-          tabs={[{ value: 'directory', label: 'Nurse directory' }, { value: 'duty', label: 'Duty chart' }]}
-        />
-      )}
+      <Tabs
+        value={tab}
+        onChange={setTab}
+        tabs={isDoctor
+          ? [{ value: 'directory', label: 'Doctor directory' }, { value: 'followups', label: 'Patient follow-ups' }]
+          : [{ value: 'directory', label: 'Nurse directory' }, { value: 'duty', label: 'Duty chart' }]}
+      />
 
-      {!isDoctor && tab === 'duty' ? (
+      {isDoctor && tab === 'followups' ? (
+        <DoctorFollowUps navigate={navigate} />
+      ) : !isDoctor && tab === 'duty' ? (
         <NurseDutyChart />
       ) : (
         <Panel flush>

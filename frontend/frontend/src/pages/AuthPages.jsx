@@ -1,21 +1,55 @@
 import { useEffect, useId, useState } from 'react';
+import { Activity, HeartPulse, Lock, Mail, Pill, ShieldCheck, Stethoscope, User } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { api, describeError, API_BASE } from '../api/client';
 import hospitalLogo from '../assets/hospital-logo.webp';
+import companyLogo from '../assets/branding/company-logo-cropped.jpeg';
 
 import { GMAIL_PATTERN, NAME_PATTERN, onlyNameChars } from '../utils/validation';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const passwordBytes = value => new TextEncoder().encode(value).length;
 
-function BrandPanel({ heading, text }) {
+function BrandPanel({ heading, text, busy = false }) {
   return (
-    <div className="login-brand">
+    <div className={`login-brand${busy ? ' is-signing-in' : ''}`}>
+      <div className="login-ambient-icons" aria-hidden="true">
+        <span className="ambient-icon i1"><HeartPulse size={34} strokeWidth={1.5} /></span>
+        <span className="ambient-icon i2"><Stethoscope size={38} strokeWidth={1.4} /></span>
+        <span className="ambient-icon i3"><Activity size={32} strokeWidth={1.5} /></span>
+        <span className="ambient-icon i4"><Pill size={28} strokeWidth={1.5} /></span>
+        <span className="ambient-plus p1">+</span>
+        <span className="ambient-plus p2">+</span>
+      </div>
+
       <div className="login-brand-header">
-        <img className="login-hospital-logo" src={hospitalLogo} width="135" height="135" alt="Shri Krishna Hospital, Jamkhandi" />
+        <div className="login-hospital-logo-wrap">
+          <img className="login-hospital-logo" src={hospitalLogo} width="135" height="135" alt="Shri Krishna Hospital, Jamkhandi" />
+        </div>
         <h1>Medicare HMS</h1>
         <p>Shri Krishna Hospital, Jamkhandi</p>
-        <div className="login-heartbeat" aria-hidden="true"><span></span></div>
+        <div className="login-ecg-wave" aria-hidden="true">
+          <svg viewBox="0 0 280 42" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path
+              className="ecg-track"
+              d="M0 22 H74 L84 14 L93 29 L104 6 L116 36 L127 16 L136 22 H200 L210 15 L218 28 L227 9 L237 33 L246 22 H280"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              className="ecg-pulse"
+              d="M0 22 H74 L84 14 L93 29 L104 6 L116 36 L127 16 L136 22 H200 L210 15 L218 28 L227 9 L237 33 L246 22 H280"
+              strokeWidth="2.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </div>
+        <div className="login-status-pill">
+          <span className="status-dot" aria-hidden="true" />
+          <span>24×7 Emergency &amp; Hospital Care</span>
+        </div>
       </div>
 
       <div className="brand-message">
@@ -23,7 +57,16 @@ function BrandPanel({ heading, text }) {
         <p>{text}</p>
       </div>
 
-      <small>Designed and Developed by Neuronix Technology</small>
+      <div className="login-brand-footer">
+        <div className="login-company-badge">
+          <img src={companyLogo} alt="Neuronix Technology" className="login-company-logo" />
+        </div>
+        <p className="login-support-line">
+          Contact us for any software issue:{' '}
+          <a href="tel:+919187376646">+91 9187376646</a>
+        </p>
+        <small>Designed and Developed by Neuronix Technology</small>
+      </div>
     </div>
   );
 }
@@ -33,16 +76,25 @@ function BrandPanel({ heading, text }) {
 function PasswordField({ label, value, onChange, autoComplete, placeholder, error, hint, required = true, minLength }) {
   const id = useId();
   const [visible, setVisible] = useState(false);
+  const [capsOn, setCapsOn] = useState(false);
+
+  function syncCapsLock(event) {
+    setCapsOn(Boolean(event.getModifierState && event.getModifierState('CapsLock')));
+  }
 
   return (
     <>
       <label htmlFor={id}>{label}</label>
       <div className="pw-field">
+        <span className="field-icon" aria-hidden="true"><Lock size={16} strokeWidth={2} /></span>
         <input
           id={id}
           type={visible ? 'text' : 'password'}
           value={value}
           onChange={event => onChange(event.target.value)}
+          onKeyDown={syncCapsLock}
+          onKeyUp={syncCapsLock}
+          onBlur={() => setCapsOn(false)}
           placeholder={placeholder}
           autoComplete={autoComplete}
           autoCapitalize="none"
@@ -57,18 +109,27 @@ function PasswordField({ label, value, onChange, autoComplete, placeholder, erro
           {visible ? 'Hide' : 'Show'}
         </button>
       </div>
+      {capsOn && <p className="caps-warning" role="status">Caps Lock is on</p>}
       {error ? <p className="field-error" id={`${id}-error`} role="alert">{error}</p> : hint ? <p className="auth-hint" id={`${id}-hint`}>{hint}</p> : null}
     </>
   );
 }
 
-function TextField({ label, error, ...props }) {
+function TextField({ label, error, icon, ...props }) {
   const id = useId();
+  const field = (
+    <input id={id} aria-invalid={error ? 'true' : undefined} aria-describedby={error ? `${id}-error` : undefined} {...props} />
+  );
 
   return (
     <>
       <label htmlFor={id}>{label}</label>
-      <input id={id} aria-invalid={error ? 'true' : undefined} aria-describedby={error ? `${id}-error` : undefined} {...props} />
+      {icon ? (
+        <div className="field-icon-wrap">
+          <span className="field-icon" aria-hidden="true">{icon}</span>
+          {field}
+        </div>
+      ) : field}
       {error && <p className="field-error" id={`${id}-error`} role="alert">{error}</p>}
     </>
   );
@@ -151,7 +212,7 @@ export function LoginPage({ notice, navigate }) {
 
   return (
     <div className="login-page">
-      <BrandPanel heading="Healthcare Management Simplified..." text="A smarter way to manage hospital operations, patient care and healthcare services." />
+      <BrandPanel busy={busy} heading="Healthcare Management Simplified..." text="A smarter way to manage hospital operations, patient care and healthcare services." />
 
       <div className="login-section">
         <form className="login-form" onSubmit={submit} noValidate>
@@ -161,7 +222,7 @@ export function LoginPage({ notice, navigate }) {
             <p>Choose your portal and enter your credentials.</p>
           </div>
 
-          <div className="portal-tabs" role="tablist" aria-label="Login portal">
+          <div className="portal-tabs" data-portal={portal} role="tablist" aria-label="Login portal">
             <button
               type="button"
               role="tab"
@@ -169,7 +230,8 @@ export function LoginPage({ notice, navigate }) {
               className={portal === 'staff' ? 'active' : ''}
               onClick={() => choosePortal('staff')}
             >
-              Staff Login
+              <Stethoscope size={15} strokeWidth={2.1} aria-hidden="true" />
+              <span>Staff Login</span>
             </button>
             <button
               type="button"
@@ -178,7 +240,8 @@ export function LoginPage({ notice, navigate }) {
               className={portal === 'admin' ? 'active' : ''}
               onClick={() => choosePortal('admin')}
             >
-              Administrator
+              <ShieldCheck size={15} strokeWidth={2.1} aria-hidden="true" />
+              <span>Administrator</span>
             </button>
           </div>
 
@@ -190,6 +253,7 @@ export function LoginPage({ notice, navigate }) {
           <TextField
             label="Email Address"
             type="email"
+            icon={<Mail size={16} strokeWidth={2} />}
             value={email}
             onChange={event => setEmail(event.target.value)}
             placeholder="name@hospital.com"
@@ -212,7 +276,10 @@ export function LoginPage({ notice, navigate }) {
             )}
           </div>
 
-          <p className="security-note">Your account is protected by secure authentication.</p>
+          <p className="security-note">
+            <Lock size={13} strokeWidth={2.1} aria-hidden="true" />
+            <span>Your account is protected by secure authentication.</span>
+          </p>
         </form>
       </div>
     </div>
@@ -301,9 +368,9 @@ export function RegisterPage({ navigate, onRegistered }) {
           <ServerNotice options={options} />
           {error && <div className="error" role="alert">{error}</div>}
 
-          <TextField label="Full Name" value={form.fullName} onChange={event => set('fullName')(event.target.value)} autoComplete="name" maxLength={100} error={errors.fullName} required />
+          <TextField label="Full Name" icon={<User size={16} strokeWidth={2} />} value={form.fullName} onChange={event => set('fullName')(event.target.value)} autoComplete="name" maxLength={100} error={errors.fullName} required />
           <TextField
-            label="Email Address" type="email" value={form.email} onChange={event => set('email')(event.target.value)}
+            label="Email Address" type="email" icon={<Mail size={16} strokeWidth={2} />} value={form.email} onChange={event => set('email')(event.target.value)}
             autoComplete="email" inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} error={errors.email} required
           />
           <PasswordField label="Password" value={form.password} onChange={set('password')} autoComplete="new-password" error={errors.password} hint="At least 12 characters. A phrase of several words works well." />
@@ -395,7 +462,7 @@ export function ForgotPasswordPage({ navigate }) {
               {error && <div className="error" role="alert">{error}</div>}
 
               <TextField
-                label="Email Address" type="email" value={email} onChange={event => setEmail(event.target.value)}
+                label="Email Address" type="email" icon={<Mail size={16} strokeWidth={2} />} value={email} onChange={event => setEmail(event.target.value)}
                 placeholder="name@hospital.com"
                 autoComplete="email" inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} required disabled={checking}
               />

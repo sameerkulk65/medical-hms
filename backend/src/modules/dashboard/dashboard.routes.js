@@ -10,6 +10,8 @@ const { patientScopeFilter } = require('../../utils/scope');
 const { parse } = require('../../utils/parse');
 const { recordAudit } = require('../../utils/audit');
 const nurseSchedule = require('../staff/nurseSchedule.service');
+const followups = require('./followup.service');
+const notifications = require('./notifications.service');
 
 function scopeOf(user, key) {
     const entry = user.permissions.find(item => item.key === key);
@@ -22,15 +24,14 @@ const DEFAULT_HOSPITAL = {
     legalName: 'KPME/BGK/2026/00123',
     address: 'Near Bus Stand, Main Road, Jamakhandi, Dist. Bagalkot, Karnataka - 587301',
     phone: '+91 98765 43210',
-    email: 'billing@shrikrishnahospital.in',
-    taxNumber: '29AABCS1234F1Z5'
+    email: 'billing@shrikrishnahospital.in'
 };
 
-// Hospital name, registration, GSTIN, address, phone and email for the header of printed records.
+// Hospital name, registration, address, phone and email for the header of printed records.
 router.get('/hospital', authenticate, requirePasswordChangeCompleted, async (req, res, next) => {
     try {
         const settings = await prisma.hospitalSettings.findFirst({
-            select: { name: true, legalName: true, address: true, phone: true, email: true, taxNumber: true }
+            select: { name: true, legalName: true, address: true, phone: true, email: true }
         }).catch(() => null);
 
         res.json({ success: true, data: settings || DEFAULT_HOSPITAL });
@@ -239,6 +240,41 @@ router.get('/nurse-duty', authenticate, requirePasswordChangeCompleted, async (r
             dateText: query.date,
             wardId: query.wardId
         });
+
+        res.json({ success: true, data });
+    } catch (error) {
+        next(error);
+    }
+});
+
+router.get('/followups', authenticate, requirePasswordChangeCompleted, async (req, res, next) => {
+    try {
+        if (!followups.hasFollowUpPermission(req.user)) {
+            return res.status(403).json({
+                success: false,
+                message: 'You do not have permission to view patient follow-ups.'
+            });
+        }
+
+        const query = parse(z.object({
+            days: z.coerce.number().int().min(1).max(90).default(14),
+            doctorId: z.string().uuid().optional()
+        }).strict(), req.query);
+
+        const data = await followups.getPatientFollowUps(req.user, {
+            days: query.days,
+            doctorId: query.doctorId
+        });
+
+        res.json({ success: true, data });
+    } catch (error) {
+        next(error);
+    }
+});
+
+router.get('/notifications', authenticate, requirePasswordChangeCompleted, async (req, res, next) => {
+    try {
+        const data = await notifications.getUserNotifications(req.user);
 
         res.json({ success: true, data });
     } catch (error) {
