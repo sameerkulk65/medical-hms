@@ -36,11 +36,15 @@ const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).di
 
 test('db:check reports a healthy database as all clear and does not change the file', { skip }, () => {
     const before = sha(db.dbPath);
+    const migrationsOnDisk = fs.readdirSync(path.join(BACKEND, 'prisma', 'migrations'), { withFileTypes: true })
+        .filter(entry => entry.isDirectory())
+        .length;
     const result = tool('check-database.js', [], db.url);
 
+    assert.equal(migrationsOnDisk, 7);
     assert.equal(result.code, 0, result.out);
     assert.match(result.out, /SQLite integrity check: ok/);
-    assert.match(result.out, /Migrations applied: 4, none pending/);
+    assert.match(result.out, new RegExp(`Migrations applied: ${migrationsOnDisk}, none pending`));
     assert.match(result.out, /Protections: all present/);
     assert.match(result.out, /RESULT: all clear/);
     assert.equal(sha(db.dbPath), before, 'the check wrote nothing');

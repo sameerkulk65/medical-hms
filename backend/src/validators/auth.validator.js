@@ -1,4 +1,10 @@
 const { z } = require('zod');
+const {
+    NAME_PATTERN,
+    GMAIL_PATTERN,
+    NAME_MESSAGE,
+    GMAIL_MESSAGE
+} = require('../utils/validation-rules');
 
 // bcrypt only uses the first 72 bytes of a password
 const MAX_PASSWORD_BYTES = 72;
@@ -69,14 +75,22 @@ const emailField = z
     .max(254)
     .transform(value => value.toLowerCase());
 
+const registerEmailField = z
+    .string()
+    .trim()
+    .email('Please enter a valid email address')
+    .max(254)
+    .regex(GMAIL_PATTERN, GMAIL_MESSAGE)
+    .transform(value => value.toLowerCase());
+
 const registerSchema = z.object({
     fullName: z
         .string()
         .trim()
         .min(2, 'Enter your full name')
         .max(100, 'Name is too long')
-        .refine(value => /^\p{L}[\p{L}\p{M} .'-]*$/u.test(value), 'Use letters, spaces, dots, hyphens and apostrophes only'),
-    email: emailField,
+        .regex(NAME_PATTERN, NAME_MESSAGE),
+    email: registerEmailField,
     password: newPasswordField,
     confirmPassword: z.string().min(1, 'Please confirm your password')
 }).refine(data => data.password === data.confirmPassword, {

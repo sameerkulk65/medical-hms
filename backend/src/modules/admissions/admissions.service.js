@@ -9,7 +9,7 @@ const TX_OPTIONS = { timeout: 20000, maxWait: 10000 };
 const OPEN_STATUSES = ['ADMITTED', 'UNDER_TREATMENT'];
 const CLOCK_SKEW_MS = 5 * 60 * 1000;
 
-const patientBrief = { select: { id: true, uhid: true, firstName: true, lastName: true, gender: true, dateOfBirth: true, bloodGroup: true, phone: true } };
+const patientBrief = { select: { id: true, uhid: true, firstName: true, lastName: true, gender: true, dateOfBirth: true, bloodGroup: true, phone: true, address: true } };
 const doctorBrief = { include: { employee: { select: { firstName: true, lastName: true } } } };
 
 function doctorName(profile) {
@@ -526,11 +526,36 @@ async function getDischargeSummary(admissionId, user, scope) {
     if (!admission || !admission.dischargeSummary) throw new HttpError(404, 'Discharge summary not found.');
 
     const summary = admission.dischargeSummary;
-    const settings = await prisma.hospitalSettings.findFirst({ select: { name: true, address: true, phone: true } }).catch(() => null);
+    const [settings, vitals] = await Promise.all([
+        prisma.hospitalSettings.findFirst({ select: { name: true, legalName: true, address: true, phone: true, email: true, taxNumber: true } }).catch(() => null),
+        prisma.vitalSign?.findFirst
+            ? prisma.vitalSign.findFirst({
+                where: { patientId: admission.patientId },
+                orderBy: [{ recordedAt: 'desc' }, { id: 'desc' }]
+            }).catch(() => null)
+            : Promise.resolve(null)
+    ]);
 
     return {
-        hospital: settings || { name: 'Medicare Hospital' },
+        hospital: settings || {
+            name: 'Shri Krishna Hospital',
+            legalName: 'KPME/BGK/2026/00123',
+            address: 'Near Bus Stand, Main Road, Jamakhandi, Dist. Bagalkot, Karnataka - 587301',
+            phone: '+91 98765 43210',
+            email: 'billing@shrikrishnahospital.in',
+            taxNumber: '29AABCS1234F1Z5'
+        },
         admission: present(admission),
+        vitals: vitals ? {
+            recordedAt: vitals.recordedAt,
+            systolic: vitals.systolic,
+            diastolic: vitals.diastolic,
+            pulse: vitals.pulse,
+            temperatureC: vitals.temperatureC === null || vitals.temperatureC === undefined ? null : Number(vitals.temperatureC),
+            spo2: vitals.spo2,
+            respiratoryRate: vitals.respiratoryRate,
+            note: vitals.note
+        } : null,
         summary: {
             id: summary.id,
             finalDiagnosis: summary.finalDiagnosis,

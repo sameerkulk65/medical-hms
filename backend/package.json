@@ -16,7 +16,8 @@
     "seed:demo": "node prisma/seed/demo-data.js",
     "db:check": "node scripts/check-database.js",
     "db:backup": "node scripts/backup-database.js",
-    "sms:test": "node scripts/sms-test.js"
+    "smtp:test": "node scripts/smtp-test.js",
+    "whatsapp:test": "node scripts/whatsapp-test.js"
   },
   "keywords": [],
   "author": "",

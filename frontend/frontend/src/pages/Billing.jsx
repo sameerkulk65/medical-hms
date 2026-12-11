@@ -5,6 +5,7 @@ import { useAsync, useDebounced, formatDate, formatDateTime, formatMoney, fullNa
 import { Badge, EmptyState, ErrorBanner, Field, Modal, PageHeader, Pagination, Panel, SearchBox, Spinner, StatCard, useFeedback } from '../components/ui';
 import PatientPicker from '../components/PatientPicker';
 import { InvoiceSheet, ReceiptSheet } from '../components/RecordSheets';
+import { usePrintedDocs } from '../utils/printedDocs';
 
 const CATEGORIES = ['CONSULTATION', 'LABORATORY', 'MEDICINE', 'ROOM', 'PROCEDURE', 'EMERGENCY', 'AMBULANCE', 'OTHER'];
 const METHODS = ['CASH', 'CARD', 'UPI', 'BANK_TRANSFER', 'CHEQUE', 'INSURANCE'];
@@ -166,6 +167,7 @@ export function InvoiceDetail({ invoiceId, onClose, onChanged }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [sheet, setSheet] = useState(null); // { kind: 'invoice' } or { kind: 'receipt', payment }
+  const { isPrinted } = usePrintedDocs(invoice ? [`invoice:${invoice.id}`, ...invoice.payments.map(payment => `receipt:${payment.id}`)] : []);
 
   useEffect(() => {
     if (invoice) setAmount(String(invoice.balance));
@@ -252,7 +254,18 @@ export function InvoiceDetail({ invoiceId, onClose, onChanged }) {
                 <thead><tr><th>Receipt</th><th>Date</th><th>Method</th><th>Reference</th><th className="num">Amount</th><th /></tr></thead>
                 <tbody>
                   {invoice.payments.map(payment => (
-                    <tr key={payment.id}><td>{payment.receiptNumber}</td><td>{formatDateTime(payment.paidAt)}</td><td>{titleCase(payment.method)}</td><td>{payment.reference || '—'}</td><td className="num">{formatMoney(payment.amount)}</td><td><button type="button" className="hms-btn small ghost" onClick={() => setSheet({ kind: 'receipt', payment })}>Print receipt</button></td></tr>
+                    <tr key={payment.id}>
+                      <td>{payment.receiptNumber}</td>
+                      <td>{formatDateTime(payment.paidAt)}</td>
+                      <td>{titleCase(payment.method)}</td>
+                      <td>{payment.reference || '—'}</td>
+                      <td className="num">{formatMoney(payment.amount)}</td>
+                      <td>
+                        <button type="button" className="hms-btn small ghost" onClick={() => setSheet({ kind: 'receipt', payment })}>
+                          {isPrinted(`receipt:${payment.id}`) ? 'Print receipt (Printed)' : 'Print receipt'}
+                        </button>
+                      </td>
+                    </tr>
                   ))}
                 </tbody>
               </table>
@@ -273,7 +286,9 @@ export function InvoiceDetail({ invoiceId, onClose, onChanged }) {
           )}
 
           <div className="hms-modal-actions">
-            <button type="button" className="hms-btn ghost" onClick={() => setSheet({ kind: 'invoice' })}>Print invoice</button>
+            <button type="button" className="hms-btn ghost" onClick={() => setSheet({ kind: 'invoice' })}>
+              {isPrinted(`invoice:${invoice.id}`) ? 'Print invoice (Printed)' : 'Print invoice'}
+            </button>
             {can('billing:refund_approve') && invoice.status !== 'CANCELLED' && invoice.payments.length === 0 && <button type="button" className="hms-btn danger-ghost" onClick={cancel}>Cancel invoice</button>}
           </div>
         </>
@@ -285,6 +300,8 @@ export function InvoiceDetail({ invoiceId, onClose, onChanged }) {
 }
 
 export function InvoiceTable({ rows, onOpen }) {
+  const { isPrinted } = usePrintedDocs(rows.map(item => `invoice:${item.id}`));
+
   return (
     <div className="hms-table-wrap">
       <table className="hms-table">
@@ -298,7 +315,7 @@ export function InvoiceTable({ rows, onOpen }) {
               <td className="num">{formatMoney(item.total)}</td>
               <td className="num">{formatMoney(item.amountPaid)}</td>
               <td className="num">{formatMoney(item.balance)}</td>
-              <td><Badge value={item.status} /></td>
+              <td><Badge value={item.status} />{isPrinted(`invoice:${item.id}`) && <> <Badge value="VERIFIED" label="Printed" /></>}</td>
               <td className="actions"><button type="button" className="hms-btn small ghost" onClick={() => onOpen(item)}>Open</button></td>
             </tr>
           ))}

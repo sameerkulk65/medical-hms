@@ -342,6 +342,7 @@ model DoctorProfile {
   @@index([specialization])
   criticalFlagsAssigned PatientCriticalFlag[] @relation("CriticalFlagDoctor")
   smsDeliveries         SmsDelivery[]
+  whatsappDeliveries    WhatsappDelivery[]
 
   @@map("doctor_profiles")
 }
@@ -887,6 +888,8 @@ model Medicine {
   categoryId        String?
   manufacturer      String?
   sellingPrice      Decimal             @default(0)
+  packSize          Int                 @default(1)
+  packUnit          String              @default("Unit")
   reorderLevel      Int?
   goodLevel         Int?
   isActive          Boolean             @default(true)
@@ -1988,6 +1991,21 @@ enum PreAuthStatus {
   MORE_INFO_REQUIRED
 }
 
+model PatientDocumentCategory {
+  id           String           @id @default(uuid())
+  key          String           @unique
+  label        String
+  baseCategory DocumentCategory @default(OTHER)
+  sortOrder    Int              @default(0)
+  isBuiltIn    Boolean          @default(false)
+  isActive     Boolean          @default(true)
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @default(now()) @updatedAt
+
+  @@index([isActive, sortOrder])
+  @@map("patient_document_categories")
+}
+
 // A stored file attached to a patient (and optionally to an admission, policy,
 // pre-authorization or claim). The file itself is described by Document.
 model PatientDocument {
@@ -1996,6 +2014,7 @@ model PatientDocument {
   documentId         String            @unique
   title              String
   description        String?
+  customCategoryKey  String?
   admissionId        String?
   patientInsuranceId String?
   preAuthorizationId String?
@@ -2017,6 +2036,7 @@ model PatientDocument {
 
   @@index([patientId, createdAt])
   @@index([patientId, supersededAt])
+  @@index([customCategoryKey])
   @@index([admissionId])
   @@index([claimId])
   @@index([patientInsuranceId])
@@ -2154,8 +2174,9 @@ model PatientCriticalFlag {
   admission        Admission      @relation(fields: [admissionId], references: [id], onDelete: Restrict)
   assignedDoctor   DoctorProfile  @relation("CriticalFlagDoctor", fields: [assignedDoctorId], references: [employeeId], onDelete: Restrict)
   markedBy         UserAccount    @relation("CriticalFlagMarkedBy", fields: [markedById], references: [id], onDelete: Restrict)
-  resolvedBy       UserAccount?   @relation("CriticalFlagResolvedBy", fields: [resolvedById], references: [id], onDelete: Restrict)
-  smsDeliveries    SmsDelivery[]
+  resolvedBy         UserAccount?       @relation("CriticalFlagResolvedBy", fields: [resolvedById], references: [id], onDelete: Restrict)
+  smsDeliveries      SmsDelivery[]
+  whatsappDeliveries WhatsappDelivery[]
 
   @@index([assignedDoctorId, resolvedAt])
   @@index([patientId])
@@ -2187,4 +2208,41 @@ model SmsDelivery {
   @@index([status, nextRetryAt])
   @@index([criticalFlagId])
   @@map("sms_deliveries")
+}
+
+// ---- Critical patients: Meta WhatsApp Cloud API alerts ------------------------------------------------
+
+enum WhatsappStatus {
+  PENDING
+  SENT
+  DELIVERED
+  FAILED
+  NOT_CONFIGURED
+  NO_MOBILE
+}
+
+// One WhatsApp alert to one doctor about one critical flag. The full phone number is never stored here
+// (it is read from the employee record when sent); only a masked form is kept for display.
+model WhatsappDelivery {
+  id                String              @id @default(uuid())
+  criticalFlagId    String
+  doctorId          String
+  toMasked          String
+  template          String
+  status            WhatsappStatus      @default(PENDING)
+  attempts          Int                 @default(0)
+  nextRetryAt       DateTime?
+  lastError         String?
+  providerMessageId String?
+  idempotencyKey    String              @unique
+  createdAt         DateTime            @default(now())
+  sentAt            DateTime?
+  deliveredAt       DateTime?
+  updatedAt         DateTime            @updatedAt
+  criticalFlag      PatientCriticalFlag @relation(fields: [criticalFlagId], references: [id], onDelete: Restrict)
+  doctor            DoctorProfile       @relation(fields: [doctorId], references: [employeeId], onDelete: Restrict)
+
+  @@index([status, nextRetryAt])
+  @@index([criticalFlagId])
+  @@map("whatsapp_deliveries")
 }

@@ -169,7 +169,7 @@ test('list query is validated', async () => {
     } finally { await server.close(); }
 });
 
-test('patient validation: future birth date and bad phone are rejected', async () => {
+test('patient validation: future birth date, bad names, non-10-digit phone, and non-gmail email are rejected', async () => {
     const { server } = await setup([receptionist]);
     try {
         const call = api(server, tokenFor(receptionist.id));
@@ -179,15 +179,24 @@ test('patient validation: future birth date and bad phone are rejected', async (
         });
         assert.equal(future.status, 400);
 
-        const badPhone = await call('/api/patients', {
-            method: 'POST',
-            body: JSON.stringify({ firstName: 'A', lastName: 'B', phone: 'call me' })
-        });
-        assert.equal(badPhone.status, 400);
+        for (const bad of [
+            { firstName: 'John123', lastName: 'Doe' },
+            { firstName: 'John', lastName: 'Doe@1' },
+            { firstName: 'John', lastName: 'Doe', emergencyContactName: 'Jane 99' },
+            { firstName: 'John', lastName: 'Doe', phone: 'call me' },
+            { firstName: 'John', lastName: 'Doe', phone: '+91 98765 43210' },
+            { firstName: 'John', lastName: 'Doe', phone: '12345' },
+            { firstName: 'John', lastName: 'Doe', phone: '98765432101' },
+            { firstName: 'John', lastName: 'Doe', email: 'shrikar@shrikar.me' },
+            { firstName: 'John', lastName: 'Doe', email: 'shrikar@shrikar.com' }
+        ]) {
+            const res = await call('/api/patients', { method: 'POST', body: JSON.stringify(bad) });
+            assert.equal(res.status, 400, JSON.stringify(bad));
+        }
 
         const ok = await call('/api/patients', {
             method: 'POST',
-            body: JSON.stringify({ firstName: 'A', lastName: 'B', dateOfBirth: '1990-05-01', phone: '+91 98765 43210' })
+            body: JSON.stringify({ firstName: 'Asha', lastName: 'Rao', dateOfBirth: '1990-05-01', phone: '9876543210', email: 'asha.rao@gmail.com' })
         });
         assert.equal(ok.status, 201);
     } finally { await server.close(); }

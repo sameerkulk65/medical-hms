@@ -148,3 +148,71 @@ test('records: the hospital header endpoint needs a sign-in and returns no secre
         assert.deepEqual(body.data, { name: 'Test Hospital', address: '1 Road', phone: '123' });
     } finally { await server.close(); }
 });
+
+test('dynamic document categories: list, add, rename, remove and restore', async () => {
+    const user = makeUser('DOC', ['reports:read', 'reports:upload']);
+    const store = [
+        { id: '1', key: 'MEDICAL_REPORT', label: 'Medical report', baseCategory: 'MEDICAL_REPORT', sortOrder: 0, isBuiltIn: true, isActive: true },
+        { id: '2', key: 'OTHER', label: 'Other medical document', baseCategory: 'OTHER', sortOrder: 1, isBuiltIn: true, isActive: true }
+    ];
+
+    installFakePrisma({
+        userAccount: { findUnique: async () => user },
+        auditLog: { create: async () => {} },
+        patientDocument: { count: async () => 0 },
+        patientDocumentCategory: {
+            findMany: async () => [...store].sort((a, b) => a.sortOrder - b.sortOrder),
+            create: async ({ data }) => {
+                const row = { id: String(store.length + 1), ...data };
+                store.push(row);
+                return row;
+            },
+            update: async ({ where, data }) => {
+                const row = store.find(item => item.key === where.key);
+                Object.assign(row, data);
+                return row;
+            },
+            delete: async ({ where }) => {
+                const idx = store.findIndex(item => item.key === where.key);
+                return store.splice(idx, 1)[0];
+            }
+        }
+    });
+
+    const server = await startApp(freshRequire('../src/app'));
+    const token = jwt.sign({ tokenVersion: 0 }, process.env.JWT_ACCESS_SECRET, { subject: user.id, expiresIn: '5m', issuer: 'medicare-hms-v2', audience: 'medicare-hms-client' });
+    const req = (method, path, body) => fetch(`${server.base}/api/documents${path}`, {
+        method,
+        headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        body: body ? JSON.stringify(body) : undefined
+    });
+
+    try {
+        const added = await req('POST', '/categories', { label: 'Vaccination Card' });
+        const addedBody = await added.json();
+
+        assert.equal(added.status, 201);
+        assert.equal(addedBody.data.value, 'CUSTOM_VACCINATION_CARD');
+
+        const renamed = await req('PATCH', '/categories/CUSTOM_VACCINATION_CARD', { label: 'Immunization Card' });
+        assert.equal(renamed.status, 200);
+        assert.equal((await renamed.json()).data.label, 'Immunization Card');
+
+        const removedBuiltIn = await req('DELETE', '/categories/OTHER');
+        assert.equal(removedBuiltIn.status, 200);
+        assert.equal(store.find(item => item.key === 'OTHER').isActive, false);
+
+        const activeOnly = await (await req('GET', '/categories')).json();
+        assert.deepEqual(activeOnly.data.map(item => item.value), ['MEDICAL_REPORT', 'CUSTOM_VACCINATION_CARD']);
+
+        const restored = await req('PATCH', '/categories/OTHER', { isActive: true });
+        assert.equal(restored.status, 200);
+        assert.equal(store.find(item => item.key === 'OTHER').isActive, true);
+
+        const deletedCustom = await req('DELETE', '/categories/CUSTOM_VACCINATION_CARD');
+        assert.equal(deletedCustom.status, 200);
+        assert.equal(store.some(item => item.key === 'CUSTOM_VACCINATION_CARD'), false);
+    } finally {
+        await server.close();
+    }
+});

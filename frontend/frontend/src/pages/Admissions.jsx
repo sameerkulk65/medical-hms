@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, describeError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useAsync, useDebounced, formatDate, formatDateTime, fullName, titleCase, toLocalInput } from '../hooks';
@@ -6,6 +6,10 @@ import { Badge, EmptyState, ErrorBanner, Field, Modal, PageHeader, Pagination, P
 import PatientPicker from '../components/PatientPicker';
 import DocumentsPanel from '../components/DocumentsPanel';
 import { CriticalSection } from '../components/CriticalPanel';
+import { ageText, DEFAULT_HOSPITAL } from '../components/RecordSheets';
+import hospitalLogo from '../assets/shri-krishna-logo.jpeg';
+import { downloadPrintableHtml, markDocumentPrinted, printWithTitle, usePrintedDocs } from '../utils/printedDocs';
+import BedMap, { bedCounts } from '../components/BedMap';
 
 const SOURCES = ['OPD', 'EMERGENCY', 'REFERRAL', 'DIRECT'];
 const CONDITIONS = ['RECOVERED', 'IMPROVED', 'UNCHANGED', 'REFERRED', 'LEFT_AGAINST_ADVICE'];
@@ -202,65 +206,175 @@ export function DischargeModal({ admission, onClose, onSaved }) {
   );
 }
 
-// Printable discharge summary. "Print" uses the browser, which can also save as PDF.
-export function DischargeSummaryModal({ admissionId, onClose }) {
+const KANNADA_DISCLAIMER = `ಸೂಚನೆ
+ಇದು ಸಾರಾಂಶ ಪತ್ರವಾಗಿರುವುದರಿಂದ, ರೋಗಿಗೆ ನೀಡಲಾದ ನೈಜ ಚಿಕಿತ್ಸೆಯ ವಿವರಗಳು ಇದರಲ್ಲಿ ಬಿಟ್ಟುಹೋಗಿರಬಹುದು. ಆದ್ದರಿಂದ, ಇದನ್ನು ಯಾವುದೇ ವೈದ್ಯಕೀಯ-ಕಾನೂನು ಪ್ರಕ್ರಿಯೆಗಳಿಗೆ ಬಳಸುವಂತಿಲ್ಲ.
+ಡಿಸ್ಚಾರ್ಜ್ ಸಾರಾಂಶದ ಜೊತೆಗೆ, ಔಷಧಿಗಳ ಸುರಕ್ಷಿತ ಬಳಕೆ, ಮನೆಯಲ್ಲಿ ಪಾಲಿಸಬೇಕಾದ ಸಾಮಾನ್ಯ ಸೋಂಕು ನಿಯಂತ್ರಣ ಕ್ರಮಗಳು, ಆಹಾರದ ಸಲಹೆಗಳು ಹಾಗೂ ತುರ್ತು ಪರಿಸ್ಥಿತಿಯಲ್ಲಿ ಅನುಸರಿಸಬೇಕಾದ ಸೂಚನೆಗಳನ್ನು ನನಗೆ/ನನ್ನ ರೋಗಿಗೆ ನನ್ನ ಮಾತೃಭಾಷೆಯಾದ ಕನ್ನಡದಲ್ಲಿ ವಿವರಿಸಲಾಗಿದೆ.
+ನಡೆಸಲಾದ ಎಲ್ಲಾ ತಪಾಸಣೆಗಳ ವರದಿಗಳನ್ನು ನನಗೆ/ನನ್ನ ರೋಗಿಗೆ ಹಸ್ತಾಂತರಿಸಲಾಗಿದೆ.`;
+
+function formatAdmissionVitals(vitals) {
+  if (!vitals) return null;
+
+  const lines = [];
+  if (vitals.systolic && vitals.diastolic) lines.push(`Blood pressure: ${vitals.systolic}/${vitals.diastolic} mm of Hg`);
+  if (vitals.pulse) lines.push(`Pulse Rate: ${vitals.pulse} bpm`);
+  if (vitals.temperatureC !== null && vitals.temperatureC !== undefined) {
+    const tempF = (Number(vitals.temperatureC) * 9 / 5 + 32).toFixed(1);
+    lines.push(`Temperature: ${tempF} °F (${vitals.temperatureC} °C)`);
+  }
+  if (vitals.spo2) lines.push(`SpO2: ${vitals.spo2}%`);
+  if (vitals.respiratoryRate) lines.push(`Respiratory rate: ${vitals.respiratoryRate}/min`);
+  if (vitals.note) lines.push(`Examination notes: ${vitals.note}`);
+
+  return lines.length ? lines.join('\n') : null;
+}
+
+// Printable & downloadable discharge summary matching the hospital template.
+export function DischargeSummaryModal({ admissionId, autoDownload = false, onClose }) {
   const state = useAsync(() => api(`/admissions/${admissionId}/discharge-summary`).then(res => res.data), [admissionId]);
   const data = state.data;
-  const row = (label, value) => value ? <tr><th style={{ width: 190, textAlign: 'left', verticalAlign: 'top', padding: '6px 0' }}>{label}</th><td style={{ padding: '6px 0', whiteSpace: 'pre-wrap' }}>{value}</td></tr> : null;
+  const docKey = `discharge:${admissionId}`;
+  const { isPrinted } = usePrintedDocs([docKey]);
+  const printed = isPrinted(docKey);
+  const sheetRef = useRef(null);
+  const autoTriggered = useRef(false);
+
+  const patientName = data ? fullName(data.admission.patient) : 'Patient';
+  const fileBase = data ? `${patientName} - Discharge Summary (${data.admission.admissionNumber})` : 'Discharge Summary';
+
+  function downloadFile() {
+    if (!sheetRef.current || !data) return;
+    if (downloadPrintableHtml(fileBase, sheetRef.current)) {
+      markDocumentPrinted(docKey, `Discharge summary · ${patientName}`);
+    }
+  }
+
+  function printSheet() {
+    printWithTitle(fileBase, () => markDocumentPrinted(docKey, `Discharge summary · ${patientName}`));
+  }
+
+  useEffect(() => {
+    if (autoDownload && data && sheetRef.current && !autoTriggered.current) {
+      autoTriggered.current = true;
+      if (downloadPrintableHtml(fileBase, sheetRef.current)) {
+        markDocumentPrinted(docKey, `Discharge summary · ${patientName}`);
+      }
+    }
+  }, [autoDownload, data, fileBase, docKey, patientName]);
+
+  const cellStyle = { padding: '5px 8px', verticalAlign: 'top', border: '1px solid #b4c2c9', fontSize: 13 };
+  const sectionHead = { fontWeight: 700, color: '#073b55', margin: '12px 0 4px', fontSize: 14, borderBottom: '1px solid #d7e1e6', paddingBottom: 2 };
+  const vitalsText = data ? formatAdmissionVitals(data.vitals) : null;
 
   return (
-    <Modal title="Discharge summary" onClose={onClose} size="large">
+    <Modal title={`Discharge summary · ${patientName}`} onClose={onClose} size="large">
       {state.loading && !data ? <Spinner /> : <ErrorBanner error={state.error} onRetry={state.reload} />}
 
       {data && (
         <>
-          <div className="print-area" style={{ background: '#fff', color: '#111', padding: 24, borderRadius: 8 }}>
-            <div style={{ textAlign: 'center', borderBottom: '2px solid #087e8b', paddingBottom: 10, marginBottom: 14 }}>
-              <h2 style={{ margin: 0, color: '#073b55' }}>{data.hospital.name}</h2>
-              {data.hospital.address && <div>{data.hospital.address}</div>}
-              {data.hospital.phone && <div>Phone: {data.hospital.phone}</div>}
-              <h3 style={{ margin: '10px 0 0' }}>DISCHARGE SUMMARY</h3>
+          <div ref={sheetRef} className="print-area" style={{ background: '#fff', color: '#111', padding: 24, borderRadius: 8, fontSize: 13, lineHeight: 1.5 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, borderBottom: '2px solid #087e8b', paddingBottom: 10, marginBottom: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <img src={hospitalLogo} alt={data.hospital.name} style={{ width: 64, height: 64, objectFit: 'contain', borderRadius: '50%' }} />
+                <div>
+                  <h2 style={{ margin: 0, color: '#073b55', textTransform: 'uppercase' }}>{data.hospital.name || DEFAULT_HOSPITAL.name}</h2>
+                  <div style={{ fontSize: 12, color: '#334' }}>{data.hospital.address || DEFAULT_HOSPITAL.address}</div>
+                  <div style={{ fontSize: 12, color: '#334' }}>
+                    Ph: {data.hospital.phone || DEFAULT_HOSPITAL.phone} · Reg. No.: {data.hospital.legalName || DEFAULT_HOSPITAL.legalName} · GSTIN: {data.hospital.taxNumber || DEFAULT_HOSPITAL.taxNumber}
+                  </div>
+                </div>
+              </div>
+              <h3 style={{ margin: 0, letterSpacing: 1, color: '#073b55', textAlign: 'right' }}>Discharge summary</h3>
             </div>
 
             <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: 12 }}>
               <tbody>
-                {row('Patient', `${fullName(data.admission.patient)} (${data.admission.patient.uhid})`)}
-                {row('Gender / Date of birth', `${titleCase(data.admission.patient.gender)} · ${formatDate(data.admission.patient.dateOfBirth)}`)}
-                {row('Admission number', data.admission.admissionNumber)}
-                {row('Admitted', formatDateTime(data.admission.admittedAt))}
-                {row('Discharged', formatDateTime(data.admission.dischargedAt))}
-                {row('Ward / bed', bedLabel(data.admission.bed))}
-                {row('Admitting doctor', data.admission.doctor.name)}
-                {row('Department', data.admission.department?.name)}
-                {row('Reason for admission', data.admission.reason)}
-                {row('Diagnosis on admission', data.admission.diagnosisOnAdmission)}
+                <tr>
+                  <td style={{ ...cellStyle, width: '50%' }}><strong>UHID No:</strong> {data.admission.patient.uhid}</td>
+                  <td style={{ ...cellStyle, width: '50%' }}><strong>IPD No:</strong> {data.admission.admissionNumber}</td>
+                </tr>
+                <tr>
+                  <td style={cellStyle}><strong>Patient Name:</strong> {patientName}</td>
+                  <td style={cellStyle}><strong>Type:</strong> {titleCase(data.admission.source)}{data.admission.bed?.wardName ? ` (${data.admission.bed.wardName})` : ''}</td>
+                </tr>
+                <tr>
+                  <td style={cellStyle}><strong>Age/Sex:</strong> {ageText(data.admission.patient.dateOfBirth)} / {titleCase(data.admission.patient.gender)}</td>
+                  <td style={cellStyle}><strong>DOA:</strong> {formatDateTime(data.admission.admittedAt)}</td>
+                </tr>
+                <tr>
+                  <td style={cellStyle}><strong>Consultant Name:</strong> {data.summary.doctorName || data.admission.doctor.name}</td>
+                  <td style={cellStyle}><strong>DOS:</strong> {data.summary.proceduresPerformed ? formatDate(data.admission.admittedAt) : '—'}</td>
+                </tr>
+                <tr>
+                  <td style={cellStyle}><strong>Mobile no:</strong> {data.admission.patient.phone || '—'}</td>
+                  <td style={cellStyle}><strong>DOD:</strong> {formatDateTime(data.admission.dischargedAt)}</td>
+                </tr>
+                <tr>
+                  <td style={cellStyle} colSpan={2}><strong>Address:</strong> {data.admission.patient.address || '—'}</td>
+                </tr>
               </tbody>
             </table>
 
-            <table style={{ width: '100%', borderCollapse: 'collapse', borderTop: '1px solid #ccc' }}>
-              <tbody>
-                {row('Discharge diagnosis', data.summary.finalDiagnosis)}
-                {row('Treatment summary', data.summary.treatmentSummary)}
-                {row('Procedures performed', data.summary.proceduresPerformed)}
-                {row('Condition at discharge', titleCase(data.summary.conditionAtDischarge))}
-                {row('Medicines prescribed', data.summary.medicinesAdvised)}
-                {row('Follow-up instructions', data.summary.followUpInstructions)}
-                {row('Follow-up date', data.summary.followUpDate ? formatDate(data.summary.followUpDate) : null)}
-                {row('Notes', data.summary.notes)}
-              </tbody>
-            </table>
+            <div style={sectionHead}>Final Diagnosis</div>
+            <div style={{ whiteSpace: 'pre-wrap' }}>{data.summary.finalDiagnosis}</div>
 
-            <div style={{ marginTop: 36, display: 'flex', justifyContent: 'space-between' }}>
+            <div style={sectionHead}>History</div>
+            <div style={{ whiteSpace: 'pre-wrap' }}>
+              {data.admission.reason && <><strong>Admission complaint:</strong> {data.admission.reason}{'\n'}</>}
+              {data.admission.diagnosisOnAdmission && <><strong>Diagnosis on admission:</strong> {data.admission.diagnosisOnAdmission}{'\n'}</>}
+              {data.summary.treatmentSummary}
+            </div>
+
+            <div style={sectionHead}>Physical findings on admission</div>
+            <div style={{ whiteSpace: 'pre-wrap' }}>
+              {vitalsText || 'Vitals recorded in inpatient chart.'}
+              {data.summary.notes ? `\n${data.summary.notes}` : ''}
+            </div>
+
+            {data.summary.proceduresPerformed && (
+              <>
+                <div style={sectionHead}>Operation Details</div>
+                <div style={{ whiteSpace: 'pre-wrap' }}>{data.summary.proceduresPerformed}</div>
+              </>
+            )}
+
+            <div style={sectionHead}>Treatment on discharge</div>
+            <div style={{ whiteSpace: 'pre-wrap' }}>
+              {data.summary.medicinesAdvised || 'Continue advised medications.'}
+              {data.summary.followUpInstructions ? `\n\n${data.summary.followUpInstructions}` : ''}
+              {data.hospital.phone ? `\nIn case of any deviation, extreme pain or emergency visit ${data.hospital.name}.\nEmergency number: ${data.hospital.phone}` : ''}
+            </div>
+
+            <div style={sectionHead}>Condition on discharge</div>
+            <div>{titleCase(data.summary.conditionAtDischarge)}</div>
+
+            <div style={sectionHead}>Follow up on</div>
+            <div>{data.summary.followUpDate ? formatDate(data.summary.followUpDate) : 'As advised / Review on SOS'}</div>
+
+            <div style={sectionHead}>Disclaimer</div>
+            <div style={{ fontSize: 12, color: '#333' }}>
+              As this is a summary sheet there will be omission of details of the actual treatment given to the patient. Hence this cannot be used for medicolegal procedure. The discharge summary along with safe medication administration, general infection control practices at home, diet advice, and emergency instructions have been explained to me/my patient in my native language Kannada. All investigations done and reports have been handed to me/my patient.
+            </div>
+            <div style={{ fontSize: 12, color: '#222', marginTop: 6, whiteSpace: 'pre-wrap' }}>{KANNADA_DISCLAIMER}</div>
+
+            <div style={{ marginTop: 32, display: 'flex', justifyContent: 'space-between', gap: 24 }}>
               <div>Prepared {formatDateTime(data.summary.createdAt)}</div>
               <div style={{ textAlign: 'right' }}>
-                <div style={{ borderTop: '1px solid #111', paddingTop: 4, minWidth: 220 }}>{data.summary.doctorName}<br />Reg. no. {data.summary.doctorRegNo}</div>
+                <div style={{ borderTop: '1px solid #111', paddingTop: 4, minWidth: 220 }}>
+                  {data.summary.doctorName}<br />Reg. no. {data.summary.doctorRegNo}
+                </div>
               </div>
             </div>
           </div>
 
-          <div className="hms-modal-actions">
+          <div className="hms-modal-actions no-print" style={{ flexWrap: 'wrap' }}>
+            {printed && <Badge value="VERIFIED" label="Printed" />}
             <button type="button" className="hms-btn ghost" onClick={onClose}>Close</button>
-            <button type="button" className="hms-btn primary" onClick={() => window.print()}>Print / save as PDF</button>
+            <button type="button" className="hms-btn ghost" onClick={downloadFile}>
+              Download ({patientName})
+            </button>
+            <button type="button" className="hms-btn primary" onClick={printSheet}>
+              {printed ? 'Print / Save PDF (Printed)' : 'Print / Save PDF'}
+            </button>
           </div>
         </>
       )}
@@ -322,6 +436,8 @@ export function AdmissionDetail({ admissionId, initialTab, onClose, onChanged })
   const [dialog, setDialog] = useState(null);
   const admission = state.data;
   const open = admission && ['ADMITTED', 'UNDER_TREATMENT'].includes(admission.status);
+  const { isPrinted } = usePrintedDocs(admission ? [`discharge:${admission.id}`] : []);
+  const summaryPrinted = admission ? isPrinted(`discharge:${admission.id}`) : false;
   const refresh = () => { setDialog(null); state.reload(); onChanged && onChanged(); };
 
   async function setStatus(status) {
@@ -380,7 +496,11 @@ export function AdmissionDetail({ admissionId, initialTab, onClose, onChanged })
                   </button>
                 )}
                 {open && can('beds:allocate') && <button type="button" className="hms-btn ghost" onClick={() => setDialog('transfer')}>Move bed</button>}
-                {admission.hasDischargeSummary && can('discharge:read') && <button type="button" className="hms-btn ghost" onClick={() => setDialog('summary')}>View discharge summary</button>}
+                {admission.hasDischargeSummary && can('discharge:read') && (
+                  <button type="button" className="hms-btn ghost" onClick={() => setDialog('summary')}>
+                    {summaryPrinted ? 'View discharge summary (Printed)' : 'View discharge summary'}
+                  </button>
+                )}
                 {open && can('discharge:write') && <button type="button" className="hms-btn primary" onClick={() => setDialog('discharge')}>Discharge patient</button>}
               </div>
             </>
@@ -391,8 +511,10 @@ export function AdmissionDetail({ admissionId, initialTab, onClose, onChanged })
           )}
 
           {dialog === 'transfer' && <TransferModal admission={admission} onClose={() => setDialog(null)} onSaved={refresh} />}
-          {dialog === 'discharge' && <DischargeModal admission={admission} onClose={() => setDialog(null)} onSaved={() => { refresh(); setDialog('summary'); }} />}
-          {dialog === 'summary' && <DischargeSummaryModal admissionId={admission.id} onClose={() => setDialog(null)} />}
+          {dialog === 'discharge' && <DischargeModal admission={admission} onClose={() => setDialog(null)} onSaved={() => { refresh(); setDialog('summary-auto'); }} />}
+          {(dialog === 'summary' || dialog === 'summary-auto') && (
+            <DischargeSummaryModal admissionId={admission.id} autoDownload={dialog === 'summary-auto'} onClose={() => setDialog(null)} />
+          )}
         </>
       )}
     </Modal>
@@ -490,21 +612,26 @@ function WardModal({ ward, onClose, onSaved }) {
 
 const BED_TONE = { AVAILABLE: 'success', OCCUPIED: 'danger', CLEANING: 'warning', MAINTENANCE: 'neutral', RESERVED: 'info' };
 
-function WardsTab({ onOpenAdmission }) {
+function WardsTab({ onOpenAdmission, onWardsChanged }) {
   const { user, can } = useAuth();
   const { toast } = useFeedback();
   const wards = useAsync(() => api('/admissions/wards').then(res => res.data || []), []);
   const [dialog, setDialog] = useState(null);
+  const [showBedMap, setShowBedMap] = useState(false);
   const isAdmin = user.role === 'SUPER_ADMIN' || user.role === 'HOSPITAL_ADMIN';
   const canMarkClean = isAdmin || can('beds:mark_clean');
   const canRequestCleaning = isAdmin || can('beds:request_cleaning');
+  const reloadWards = () => {
+    wards.reload();
+    onWardsChanged?.();
+  };
 
   async function bedAction(bed, path) {
     try {
       const res = await api(`/admissions/beds/${bed.id}/${path}`, { method: 'POST' });
 
       toast.success(res.message);
-      wards.reload();
+      reloadWards();
     } catch (err) {
       toast.error(err);
     }
@@ -515,63 +642,94 @@ function WardsTab({ onOpenAdmission }) {
       const res = await api(`/admissions/beds/${bed.id}/status`, { method: 'PATCH', body: { status } });
 
       toast.success(res.message);
-      wards.reload();
+      reloadWards();
     } catch (err) {
       toast.error(err);
     }
   }
 
+  const wardList = wards.data || [];
+  const counts = bedCounts(wardList);
+
   return (
     <>
-      <div className="hms-toolbar">
-        {can('wards:manage') && <button type="button" className="hms-btn primary" onClick={() => setDialog({ kind: 'ward' })}>+ Add ward</button>}
+      <div className="hms-toolbar" style={{ justifyContent: 'space-between' }}>
+        <div>
+          {can('wards:manage') && <button type="button" className="hms-btn primary" onClick={() => setDialog({ kind: 'ward' })}>+ Add ward</button>}
+        </div>
+        {wardList.length > 0 && (
+          <button type="button" className="hms-btn ghost" onClick={() => setShowBedMap(true)}>
+            Bed Map ({counts.occupied}/{counts.total})
+          </button>
+        )}
       </div>
       <ErrorBanner error={wards.error} onRetry={wards.reload} />
 
-      {wards.loading && !wards.data ? <Spinner /> : (wards.data || []).length === 0 && !wards.error ? (
+      {wards.loading && !wards.data ? <Spinner /> : wardList.length === 0 && !wards.error ? (
         <EmptyState title="No wards configured" hint={can('wards:manage') ? 'Add a ward, then add its beds.' : 'An administrator needs to add wards and beds.'} />
-      ) : (wards.data || []).map(ward => (
-        <Panel
-          key={ward.id}
-          title={`${ward.name} · ${titleCase(ward.type)}`}
-          subtitle={`${ward.beds.filter(bed => bed.status === 'AVAILABLE').length} of ${ward.beds.length} beds free${ward.floor ? ` · floor ${ward.floor}` : ''}${ward.department ? ` · ${ward.department}` : ''}`}
-          actions={can('wards:manage') && <button type="button" className="hms-btn small ghost" onClick={() => setDialog({ kind: 'bed', ward })}>+ Add bed</button>}
-        >
-          {ward.beds.length === 0 ? <p className="hms-muted">No beds yet.</p> : (
-            <div className="hms-table-wrap">
-              <table className="hms-table">
-                <thead><tr><th>Room</th><th>Bed</th><th>Status</th><th>Patient</th><th className="num">Daily rate</th><th /></tr></thead>
-                <tbody>
-                  {ward.beds.map(bed => (
-                    <tr key={bed.id}>
-                      <td>{bed.roomNumber || '—'}</td>
-                      <td>{bed.bedNumber}</td>
-                      <td><span className={`hms-badge ${BED_TONE[bed.status]}`}>{titleCase(bed.status)}</span></td>
-                      <td>{bed.occupant ? <button type="button" className="hms-link" onClick={() => onOpenAdmission(bed.occupant.admissionId)}>{fullName(bed.occupant.patient)}</button> : '—'}</td>
-                      <td className="num">{Number(bed.dailyRate) ? Number(bed.dailyRate).toLocaleString('en-IN') : '—'}</td>
-                      <td className="actions">
-                        {!bed.occupant && bed.status === 'CLEANING' && canMarkClean && (
-                          <button type="button" className="hms-btn small primary" onClick={() => bedAction(bed, 'mark-clean')}>Mark clean</button>
-                        )}
-                        {!bed.occupant && bed.status === 'AVAILABLE' && canRequestCleaning && (
-                          <button type="button" className="hms-btn small ghost" onClick={() => bedAction(bed, 'request-cleaning')}>Request cleaning</button>
-                        )}
-                        {can('beds:update_status') && !bed.occupant && !(bed.status === 'CLEANING' && !canMarkClean) && (
-                          <select className="hms-input" style={{ width: 'auto' }} value={bed.status} onChange={event => setBedStatus(bed, event.target.value)} aria-label={`Status of bed ${bed.bedNumber}`}>
-                            {['AVAILABLE', 'CLEANING', 'MAINTENANCE', 'RESERVED'].map(item => <option key={item} value={item}>{titleCase(item)}</option>)}
-                          </select>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Panel>
-      ))}
+      ) : (
+        <>
+          {wardList.map(ward => {
+            const occupiedCount = ward.beds.filter(bed => bed.status === 'OCCUPIED').length;
+            const freeCount = ward.beds.filter(bed => bed.status === 'AVAILABLE').length;
 
-      {dialog && <WardModal ward={dialog.ward} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); wards.reload(); }} />}
+            return (
+              <Panel
+                key={ward.id}
+                title={`${ward.name} · ${titleCase(ward.type)}`}
+                subtitle={`${occupiedCount} occupied · ${freeCount} of ${ward.beds.length} beds free${ward.floor ? ` · floor ${ward.floor}` : ''}${ward.department ? ` · ${ward.department}` : ''}`}
+                actions={can('wards:manage') && <button type="button" className="hms-btn small ghost" onClick={() => setDialog({ kind: 'bed', ward })}>+ Add bed</button>}
+              >
+                {ward.beds.length === 0 ? <p className="hms-muted">No beds yet.</p> : (
+                  <div className="hms-table-wrap">
+                    <table className="hms-table">
+                      <thead><tr><th>Room</th><th>Bed</th><th>Status</th><th>Patient</th><th className="num">Daily rate</th><th /></tr></thead>
+                      <tbody>
+                        {ward.beds.map(bed => (
+                          <tr key={bed.id}>
+                            <td>{bed.roomNumber || '—'}</td>
+                            <td>{bed.bedNumber}</td>
+                            <td><span className={`hms-badge ${BED_TONE[bed.status]}`}>{titleCase(bed.status)}</span></td>
+                            <td>{bed.occupant ? <button type="button" className="hms-link" onClick={() => onOpenAdmission(bed.occupant.admissionId)}>{fullName(bed.occupant.patient)}</button> : '—'}</td>
+                            <td className="num">{Number(bed.dailyRate) ? Number(bed.dailyRate).toLocaleString('en-IN') : '—'}</td>
+                            <td className="actions">
+                              {!bed.occupant && bed.status === 'CLEANING' && canMarkClean && (
+                                <button type="button" className="hms-btn small primary" onClick={() => bedAction(bed, 'mark-clean')}>Mark clean</button>
+                              )}
+                              {!bed.occupant && bed.status === 'AVAILABLE' && canRequestCleaning && (
+                                <button type="button" className="hms-btn small ghost" onClick={() => bedAction(bed, 'request-cleaning')}>Request cleaning</button>
+                              )}
+                              {can('beds:update_status') && !bed.occupant && !(bed.status === 'CLEANING' && !canMarkClean) && (
+                                <select className="hms-input" style={{ width: 'auto' }} value={bed.status} onChange={event => setBedStatus(bed, event.target.value)} aria-label={`Status of bed ${bed.bedNumber}`}>
+                                  {['AVAILABLE', 'CLEANING', 'MAINTENANCE', 'RESERVED'].map(item => <option key={item} value={item}>{titleCase(item)}</option>)}
+                                </select>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Panel>
+            );
+          })}
+        </>
+      )}
+
+      {showBedMap && (
+        <Modal title="Bed Map" size="large" onClose={() => setShowBedMap(false)}>
+          <BedMap
+            wards={wardList}
+            onChanged={reloadWards}
+            onOpenAdmission={id => {
+              setShowBedMap(false);
+              onOpenAdmission(id);
+            }}
+          />
+        </Modal>
+      )}
+      {dialog && <WardModal ward={dialog.ward} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); reloadWards(); }} />}
     </>
   );
 }
@@ -609,7 +767,7 @@ export default function Admissions() {
 
       <Tabs value={tab} onChange={value => { setTab(value); setPage(1); }} tabs={[{ value: 'current', label: 'Current admissions' }, { value: 'all', label: 'All admissions' }, ...(can('wards:read') ? [{ value: 'wards', label: 'Wards & beds' }] : [])]} />
 
-      {tab === 'wards' ? <WardsTab onOpenAdmission={id => { setInitialTab('overview'); setOpenId(id); }} /> : (
+      {tab === 'wards' ? <WardsTab onOpenAdmission={id => { setInitialTab('overview'); setOpenId(id); }} onWardsChanged={summary.reload} /> : (
         <Panel flush>
           <div className="hms-panel-body">
             <div className="hms-toolbar"><SearchBox value={search} onChange={value => { setSearch(value); setPage(1); }} placeholder="Search patient, UHID or admission number" /></div>

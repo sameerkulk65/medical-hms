@@ -96,6 +96,7 @@ function BedDialog({
     <Modal
       title={`${ward.name} · Bed ${bed.bedNumber}`}
       onClose={onClose}
+      overlayClass="confirm-overlay"
     >
       <p>
         <span className={`bed-chip ${STATE[bed.status]}`}>
@@ -268,10 +269,8 @@ export default function BedMap({
 
           {(wards || []).map(ward => {
             const beds = ward.beds || [];
-
-            const available = beds.filter(
-              bed => bed.status === 'AVAILABLE'
-            ).length;
+            const available = beds.filter(bed => bed.status === 'AVAILABLE').length;
+            const occupied = beds.filter(bed => bed.status === 'OCCUPIED').length;
 
             return (
               <section
@@ -284,7 +283,7 @@ export default function BedMap({
                   <div>
                     <h5>{ward.name}</h5>
                     <small>
-                      {available} of {beds.length} beds free
+                      {occupied} occupied · {available} of {beds.length} free
                     </small>
                   </div>
 
@@ -295,18 +294,46 @@ export default function BedMap({
 
                 {/* Square Bed Tiles */}
                 <div className="bedmap-beds">
-                  {beds.map(bed => (
-                    <button
-                      key={bed.id}
-                      type="button"
-                      className={`bed-tile ${STATE[bed.status] || 'other'}`}
-                      onClick={() => setPicked({ ward, bed })}
-                      aria-label={`${ward.name} bed ${bed.bedNumber}, ${titleCase(bed.status)}`}
-                      title={`${bed.bedNumber} · ${titleCase(bed.status)}`}
-                    >
-                      {bed.bedNumber}
-                    </button>
-                  ))}
+                  {beds.map(bed => {
+                    const shortLabel = {
+                      AVAILABLE: 'Free',
+                      OCCUPIED: 'Occ',
+                      CLEANING: 'Clean',
+                      MAINTENANCE: 'Maint',
+                      RESERVED: 'Rsvd'
+                    }[bed.status] || '';
+                    const occupantName = bed.occupant ? fullName(bed.occupant.patient) : '';
+                    const hint = bed.occupant
+                      ? `${bed.bedNumber} · ${occupantName} (${bed.occupant.patient.uhid})`
+                      : `${bed.bedNumber} · ${titleCase(bed.status)}`;
+
+                    return (
+                      <button
+                        key={bed.id}
+                        type="button"
+                        className={`bed-tile ${STATE[bed.status] || 'other'}`}
+                        onClick={() => setPicked({ ward, bed })}
+                        aria-label={`${ward.name} bed ${bed.bedNumber}, ${bed.occupant ? `Occupied by ${occupantName}` : titleCase(bed.status)}`}
+                        title={hint}
+                      >
+                        <strong>{bed.bedNumber}</strong>
+                        <small>{shortLabel}</small>
+                        <span className="bed-hover-tip" role="tooltip">
+                          {bed.occupant ? (
+                            <>
+                              <b>{occupantName}</b>
+                              <span>{bed.occupant.patient.uhid}{bed.occupant.doctor ? ` · ${bed.occupant.doctor}` : ''}</span>
+                            </>
+                          ) : (
+                            <>
+                              <b>{bed.bedNumber} · {titleCase(bed.status)}</b>
+                              {bed.roomNumber && <span>Room {bed.roomNumber}</span>}
+                            </>
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
 
               </section>

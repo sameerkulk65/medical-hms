@@ -19,10 +19,13 @@ import {
   ChevronDown,
   ChevronRight,
   FileText,
-  MoreHorizontal
+  MoreHorizontal,
+  Menu,
+  Search,
+  X
 } from 'lucide-react';
 
-import hospitalLogo from '../assets/hospital-logo.webp';
+import hospitalLogo from '../assets/shri-krishna-logo.jpeg';
 import companyLogo from '../assets/branding/company-logo-cropped.jpeg';
 
 import { useAuth } from '../auth/AuthContext';
@@ -84,11 +87,6 @@ const NAV_GROUPS = [
     }
   },
   {
-    key: 'appointments',
-    label: 'Appointments',
-    paths: ['appointments']
-  },
-  {
     key: 'wards',
     label: 'Wards & Beds',
     icon: BedDouble,
@@ -133,9 +131,13 @@ export default function Layout({ route, navigate, children }) {
 
   const [theme, setTheme] = useState(readTheme);
   const [openGroup, setOpenGroup] = useState(null);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickQuery, setQuickQuery] = useState('');
 
   // Save theme preference
   useEffect(() => {
+    document.documentElement.dataset.theme = theme;
     try {
       localStorage.setItem('medicare-theme', theme);
     } catch {
@@ -143,12 +145,41 @@ export default function Layout({ route, navigate, children }) {
     }
   }, [theme]);
 
+  useEffect(() => {
+    const onKey = event => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setQuickOpen(open => !open);
+        setQuickQuery('');
+      } else if (event.key === 'Escape') {
+        setMobileNavOpen(false);
+        setQuickOpen(false);
+      }
+    };
+
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const go = path => {
+    setMobileNavOpen(false);
+    setQuickOpen(false);
+    setQuickQuery('');
+    navigate(path);
+  };
+
   // Check navigation permissions
   const visible = (path) => {
     const item = NAV_ITEMS.find((entry) => entry.path === path);
 
     return item && (!item.permission || can(item.permission));
   };
+
+  const quickItems = NAV_ITEMS.filter(item => visible(item.path)).filter(item => {
+    const q = quickQuery.trim().toLowerCase();
+
+    return !q || item.label.toLowerCase().includes(q) || item.title.toLowerCase().includes(q) || item.path.toLowerCase().includes(q);
+  });
 
   const current =
     NAV_ITEMS.find((item) => item.path === route) || NAV_ITEMS[0];
@@ -176,7 +207,7 @@ export default function Layout({ route, navigate, children }) {
           type="button"
           className={`menu ${path === route ? 'active' : ''}`}
           aria-current={path === route ? 'page' : undefined}
-          onClick={() => navigate(path)}
+          onClick={() => go(path)}
         >
           {Icon && (
             <Icon size={13} strokeWidth={1.3} aria-hidden="true" />
@@ -230,7 +261,7 @@ export default function Layout({ route, navigate, children }) {
                 type="button"
                 className={`menu menu-sub ${path === route ? 'active' : ''}`}
                 aria-current={path === route ? 'page' : undefined}
-                onClick={() => navigate(path)}
+                onClick={() => go(path)}
               >
                 {Icon && (
                   <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
@@ -247,11 +278,28 @@ export default function Layout({ route, navigate, children }) {
 
   return (
     <div className={`dashboard theme-${theme}`}>
+      {mobileNavOpen && (
+        <div
+          className="mobile-nav-backdrop"
+          aria-hidden="true"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      )}
 
       {/* Sidebar */}
-      <aside className="sidebar">
+      <aside className={`sidebar ${mobileNavOpen ? 'open' : ''}`}>
 
-        <h2>Shri Krishna Hospital</h2>
+        <div className="sidebar-brand-row">
+          <h2>Shri Krishna Hospital</h2>
+          <button
+            type="button"
+            className="sidebar-close-btn"
+            aria-label="Close navigation menu"
+            onClick={() => setMobileNavOpen(false)}
+          >
+            <X size={20} />
+          </button>
+        </div>
 
         <p className="sidebar-label">
           MAIN MENU
@@ -307,37 +355,89 @@ export default function Layout({ route, navigate, children }) {
         {/* Top Navigation */}
         <header className="topbar">
 
-          <div>
-            <h2>{current.title}</h2>
+          <div className="topbar-left">
+            <button
+              type="button"
+              className="mobile-menu-btn"
+              aria-label="Open navigation menu"
+              aria-expanded={mobileNavOpen}
+              onClick={() => setMobileNavOpen(true)}
+            >
+              <Menu size={21} />
+            </button>
 
-            <p>
-              Medicare Hospital Management System
-            </p>
+            <div className="topbar-title">
+              <h2>{current.title}</h2>
+              <p>Medicare Hospital Management System</p>
+            </div>
           </div>
 
           <div className="topbar-actions">
 
-            {/* User Role */}
-            <div className="profile">
-              <strong>
-                {['SUPER_ADMIN', 'HOSPITAL_ADMIN'].includes(user.role)
-                  ? 'Administrator'
-                  : 'Staff'}
-              </strong>
-            </div>
+            <button
+              type="button"
+              className="topbar-quick-btn"
+              onClick={() => { setQuickOpen(true); setQuickQuery(''); }}
+              title="Quick jump to any module (Ctrl+K)"
+            >
+              <Search size={15} aria-hidden="true" />
+              <span>Quick jump</span>
+              <kbd>Ctrl K</kbd>
+            </button>
 
             {/* Hospital Logo */}
             <div className="dashboard-medical-logo">
               <img
                 src={hospitalLogo}
-                width="82"
-                height="82"
+                width="56"
+                height="56"
                 alt="Shri Krishna Hospital, Jamkhandi"
               />
             </div>
 
           </div>
         </header>
+
+        {quickOpen && (
+          <div className="hms-overlay" onMouseDown={event => event.target === event.currentTarget && setQuickOpen(false)}>
+            <div className="hms-modal small quick-jump-modal" role="dialog" aria-modal="true" aria-label="Quick navigation">
+              <div className="hms-modal-head">
+                <h3>Jump to module</h3>
+                <button type="button" aria-label="Close" onClick={() => setQuickOpen(false)}>×</button>
+              </div>
+              <div className="hms-modal-body">
+                <input
+                  type="search"
+                  className="hms-input"
+                  autoFocus
+                  value={quickQuery}
+                  onChange={event => setQuickQuery(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key === 'Enter' && quickItems[0]) go(quickItems[0].path);
+                  }}
+                  placeholder="Type a module name (e.g. patients, billing, lab, doctors)…"
+                />
+                <ul className="quick-jump-list">
+                  {quickItems.length === 0 ? (
+                    <li className="hms-muted" style={{ padding: '12px 10px' }}>No matching module</li>
+                  ) : quickItems.map(item => {
+                    const Icon = ICONS[item.path];
+
+                    return (
+                      <li key={item.path}>
+                        <button type="button" className={item.path === route ? 'is-current' : ''} onClick={() => go(item.path)}>
+                          {Icon && <Icon size={16} aria-hidden="true" />}
+                          <span>{item.label}</span>
+                          {item.path === route && <small>Current</small>}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Read-only Account Warning */}
         {user.accessMode === 'READ_ONLY' && (

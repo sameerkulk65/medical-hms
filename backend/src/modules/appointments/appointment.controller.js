@@ -90,6 +90,17 @@ exports.getAppointmentById = async (req, res) => {
     });
 };
 
+exports.getPrescriptionSheet = async (req, res) => {
+    await loadAccessible(req);
+
+    const data = await appointmentService.getAppointmentPrescriptionSheet(req.params.id);
+
+    res.json({
+        success: true,
+        data
+    });
+};
+
 exports.createAppointment = async (req, res) => {
     const data = validate(createAppointmentSchema, req.body);
 

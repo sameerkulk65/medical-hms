@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { api, describeError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useAsync, useDebounced, formatDate, formatDateTime, formatMoney, fullName, titleCase } from '../hooks';
-import { Badge, EmptyState, ErrorBanner, Field, Modal, PageHeader, Panel, SearchBox, Spinner, useFeedback } from '../components/ui';
+import { Badge, EmptyState, ErrorBanner, Field, Modal, PageHeader, Panel, SearchBox, Spinner, StatCard, Tabs, useFeedback } from '../components/ui';
+import NurseDutyChart from '../components/NurseDutyChart';
+import { GMAIL_PATTERN, NAME_PATTERN, PHONE_10_PATTERN, onlyNameChars, onlyTenDigits } from '../utils/validation';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const SHIFTS = ['MORNING', 'EVENING', 'NIGHT'];
@@ -73,6 +75,12 @@ function ScheduleModal({ doctor, onClose, onSaved }) {
 
 const ADMIN_ROLES = ['SUPER_ADMIN', 'HOSPITAL_ADMIN'];
 
+function roleLabel(roleKey) {
+  if (roleKey === 'HOSPITAL_ADMIN') return 'Hospital Head / Owner (Full Access)';
+  if (roleKey === 'DOCTOR') return 'Doctor (Clinical Staff)';
+  return titleCase(roleKey);
+}
+
 // Shown once after a login is created or a password is reset. The password lives
 // only in this component's state: it is not stored, logged or fetched again.
 function PasswordModal({ issued, onClose }) {
@@ -100,7 +108,7 @@ function PasswordModal({ issued, onClose }) {
   );
 }
 
-function AccountPanel({ row, onChanged, onIssued }) {
+function AccountPanel({ row, currentHospitalHead, onChanged, onIssued }) {
   const { toast, confirm } = useFeedback();
   const [busy, setBusy] = useState('');
   const [newRole, setNewRole] = useState('');
@@ -161,6 +169,16 @@ function AccountPanel({ row, onChanged, onIssued }) {
     if (ok) run('sessions', async () => { toast.success((await api(`/staff/accounts/${account.id}/revoke-sessions`, { method: 'POST' })).message); });
   }
 
+  async function assignHospitalHead() {
+    const ok = await confirm({
+      title: 'Assign as Hospital Head / Owner',
+      message: `Grant ${row.name} full hospital visibility (Hospital Admin access)? They will be signed out of active sessions and should sign in on the Administrator tab.`,
+      confirmLabel: 'Assign as Hospital Head'
+    });
+
+    if (ok) patch('role', { role: 'HOSPITAL_ADMIN' }, `${row.name} is now Hospital Head (Full Access).`);
+  }
+
   return (
     <>
       <h4 style={{ margin: '20px 0 8px' }}>Login account</h4>
@@ -171,11 +189,11 @@ function AccountPanel({ row, onChanged, onIssued }) {
           {row.canCreate ? (
             <div className="hms-inline-form">
               {roles.length > 1 && (
-                <Field label="Role">
-                  <select value={chosenRole} onChange={event => setNewRole(event.target.value)}>{roles.map(role => <option key={role} value={role}>{titleCase(role)}</option>)}</select>
+                <Field label="Access level">
+                  <select value={chosenRole} onChange={event => setNewRole(event.target.value)}>{roles.map(role => <option key={role} value={role}>{roleLabel(role)}</option>)}</select>
                 </Field>
               )}
-              <button type="button" className="hms-btn primary" disabled={Boolean(busy) || !chosenRole} onClick={create}>{busy === 'create' ? 'Creating…' : `Create login${roles.length === 1 ? ` (${titleCase(roles[0])})` : ''}`}</button>
+              <button type="button" className="hms-btn primary" disabled={Boolean(busy) || !chosenRole} onClick={create}>{busy === 'create' ? 'Creating…' : `Create login${roles.length === 1 ? ` (${roleLabel(roles[0])})` : ''}`}</button>
             </div>
           ) : <p className="hms-muted">Only a Super Admin or Hospital Admin can create logins, and only for active staff.</p>}
         </>
@@ -183,15 +201,32 @@ function AccountPanel({ row, onChanged, onIssued }) {
         <>
           <dl className="hms-details">
             <div><dt>Sign-in email</dt><dd>{account.email}</dd></div>
-            <div><dt>Role</dt><dd>{titleCase(account.role?.key)}</dd></div>
+            <div><dt>Role</dt><dd>{roleLabel(account.role?.key)}</dd></div>
             <div><dt>Status</dt><dd><Badge value={account.locked ? 'SUSPENDED' : account.isActive ? 'ACTIVE' : 'INACTIVE'} label={account.locked ? 'locked' : account.isActive ? 'active' : 'inactive'} /></dd></div>
             <div><dt>Last sign-in</dt><dd>{account.lastLoginAt ? formatDateTime(account.lastLoginAt) : 'Never'}</dd></div>
             {account.mustChangePassword && <div><dt>Password</dt><dd>Must be changed at next sign-in</dd></div>}
           </dl>
 
+          {account.role?.key === 'HOSPITAL_ADMIN' && (
+            <p className="hms-muted" style={{ marginTop: 10 }}>
+              Assigned as <strong>Hospital Head / Owner</strong> — has full hospital visibility and signs in on the <strong>Administrator</strong> tab.
+            </p>
+          )}
+
+          {row.type === 'DOCTOR' && currentHospitalHead && currentHospitalHead.employeeId !== row.employeeId && (
+            <p className="hms-muted" style={{ marginTop: 10 }}>
+              Hospital Head is currently assigned to <strong>Dr. {currentHospitalHead.name}</strong>. Only one doctor can hold Hospital Head access at a time.
+            </p>
+          )}
+
           {row.canManage ? (
             <>
               <div className="hms-page-actions" style={{ marginTop: 12, flexWrap: 'wrap' }}>
+                {row.type === 'DOCTOR' && account.role?.key !== 'HOSPITAL_ADMIN' && roles.includes('HOSPITAL_ADMIN') && (
+                  <button type="button" className="hms-btn small primary" disabled={Boolean(busy)} onClick={assignHospitalHead}>
+                    {busy === 'role' ? 'Updating…' : 'Assign as Hospital Head'}
+                  </button>
+                )}
                 {account.isActive
                   ? <button type="button" className="hms-btn small danger-ghost" disabled={Boolean(busy)} onClick={deactivate}>Deactivate</button>
                   : <button type="button" className="hms-btn small ghost" disabled={Boolean(busy)} onClick={() => patch('active', { isActive: true }, 'Login activated.')}>Activate</button>}
@@ -203,7 +238,7 @@ function AccountPanel({ row, onChanged, onIssued }) {
               {roles.length > 1 && (
                 <div className="hms-inline-form" style={{ marginTop: 12 }}>
                   <Field label="Change role">
-                    <select value={newRole || account.role?.key} onChange={event => setNewRole(event.target.value)}>{roles.map(role => <option key={role} value={role}>{titleCase(role)}</option>)}</select>
+                    <select value={newRole || account.role?.key} onChange={event => setNewRole(event.target.value)}>{roles.map(role => <option key={role} value={role}>{roleLabel(role)}</option>)}</select>
                   </Field>
                   <button type="button" className="hms-btn small ghost" disabled={Boolean(busy) || !newRole || newRole === account.role?.key} onClick={() => patch('role', { role: newRole }, 'Role changed. The user was signed out.')}>Save role</button>
                 </div>
@@ -333,7 +368,7 @@ function WardAssignments({ nurse, canManage }) {
   );
 }
 
-function ProfileModal({ member, onClose, onEditSchedule, canEditSchedule, accountRow, onAccountChanged, onIssued, showWards, canManageWards }) {
+function ProfileModal({ member, onClose, onEditProfile, canEditProfile, onEditSchedule, canEditSchedule, accountRow, currentHospitalHead, onAccountChanged, onIssued, showWards, canManageWards }) {
   const isDoctor = member.type === 'DOCTOR';
   const schedules = [...(member.doctor?.schedules || [])].sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.startTime.localeCompare(b.startTime));
 
@@ -357,6 +392,12 @@ function ProfileModal({ member, onClose, onEditSchedule, canEditSchedule, accoun
 
       {isDoctor && member.doctor?.bio && <p style={{ marginTop: 16 }}>{member.doctor.bio}</p>}
 
+      {canEditProfile && (
+        <div className="hms-page-actions" style={{ marginTop: 14 }}>
+          <button type="button" className="hms-btn small ghost" onClick={onEditProfile}>Edit profile</button>
+        </div>
+      )}
+
       {isDoctor && (
         <>
           <h4 style={{ margin: '20px 0 8px' }}>Weekly availability</h4>
@@ -376,19 +417,46 @@ function ProfileModal({ member, onClose, onEditSchedule, canEditSchedule, accoun
         </>
       )}
 
-      <AccountPanel row={accountRow} onChanged={onAccountChanged} onIssued={onIssued} />
+      <AccountPanel key={member.id} row={accountRow} currentHospitalHead={currentHospitalHead} onChanged={onAccountChanged} onIssued={onIssued} />
 
       {member.type === 'NURSE' && showWards && <WardAssignments nurse={member} canManage={canManageWards} />}
     </Modal>
   );
 }
-
 const EMPTY = {
-  firstName: '', lastName: '', email: '', phone: '', gender: 'UNDISCLOSED', dateOfBirth: '', address: '',
-  qualification: '', departmentId: '', joiningDate: new Date().toISOString().slice(0, 10),
-  specialization: '', medicalRegistrationNumber: '', registrationCouncil: '', opdRoom: '', consultationFee: '0',
-  experienceYears: '0', bio: '', nursingQualification: '', nursingRegistrationNumber: '', availableShifts: []
+  firstName: '', lastName: '', email: '', phone: '',
+  gender: 'UNDISCLOSED', dateOfBirth: '',
+  qualification: '', departmentId: '',
+  joiningDate: new Date().toISOString().slice(0, 10),
+  specialization: '', medicalRegistrationNumber: '',
+  registrationCouncil: '',
+  opdRoom: '', consultationFee: '0',
+  experienceYears: '0',
+  bio: '',
+  nursingQualification: '',
+  nursingRegistrationNumber: '',
+  availableShifts: []
 };
+
+const SPECIALIZATIONS = [
+  'General Medicine',
+  'Cardiology',
+  'Dermatology',
+  'Neurology',
+  'Orthopedics',
+  'Pediatrics',
+  'Gynecology',
+  'ENT',
+  'Ophthalmology',
+  'Psychiatry',
+  'Radiology',
+  'Anesthesiology',
+  'General Surgery',
+  'Dentistry',
+  'Urology',
+  'Oncology',
+  'Other'
+];
 
 function RegisterModal({ type, onClose, onSaved }) {
   const { toast } = useFeedback();
@@ -401,6 +469,8 @@ function RegisterModal({ type, onClose, onSaved }) {
   const isDoctor = type === 'DOCTOR';
 
   const set = key => event => setForm(previous => ({ ...previous, [key]: event.target.value }));
+  const setName = key => event => setForm(previous => ({ ...previous, [key]: onlyNameChars(event.target.value) }));
+  const setDigits = key => event => setForm(previous => ({ ...previous, [key]: onlyTenDigits(event.target.value) }));
   const toggleShift = shift => setForm(previous => ({
     ...previous,
     availableShifts: previous.availableShifts.includes(shift) ? previous.availableShifts.filter(item => item !== shift) : [...previous.availableShifts, shift]
@@ -410,9 +480,15 @@ function RegisterModal({ type, onClose, onSaved }) {
     event.preventDefault();
     setError('');
 
-    if (!form.firstName.trim() || !form.lastName.trim()) return setError('First and last name are required.');
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) return setError('Enter a valid email address.');
-    if (!form.phone.trim()) return setError('Phone is required.');
+    const firstName = form.firstName.trim();
+    const lastName = form.lastName.trim();
+    const email = form.email.trim();
+    const phone = form.phone.trim();
+
+    if (!firstName || !lastName) return setError('First and last name are required.');
+    if (!NAME_PATTERN.test(firstName) || !NAME_PATTERN.test(lastName)) return setError('Names can contain letters (A-Z) and spaces only.');
+    if (!PHONE_10_PATTERN.test(phone)) return setError('Phone number must be exactly 10 digits.');
+    if (!GMAIL_PATTERN.test(email)) return setError('Email must end with @gmail.com.');
     if (isDoctor && (!form.specialization.trim() || !form.medicalRegistrationNumber.trim())) return setError('Specialization and medical registration number are required.');
 
     const body = {
@@ -422,7 +498,7 @@ function RegisterModal({ type, onClose, onSaved }) {
       experienceYears: Number(form.experienceYears || 0)
     };
 
-    ['dateOfBirth', 'address', 'qualification', 'departmentId'].forEach(key => { if (form[key]) body[key] = form[key]; });
+    ['dateOfBirth', 'qualification', 'departmentId'].forEach(key => { if (form[key]) body[key] = form[key]; });
 
     if (isDoctor) {
       Object.assign(body, {
@@ -430,12 +506,18 @@ function RegisterModal({ type, onClose, onSaved }) {
         medicalRegistrationNumber: form.medicalRegistrationNumber.trim(),
         consultationFee: Number(form.consultationFee || 0)
       });
-      ['registrationCouncil', 'opdRoom', 'bio'].forEach(key => { if (form[key].trim()) body[key] = form[key].trim(); });
+    ['registrationCouncil', 'opdRoom', 'bio'].forEach(key => {
+    const value = (form[key] || '').trim();
+
+    if (value) {
+        body[key] = value;
+    }
+});
     } else {
-      body.availableShifts = form.availableShifts;
       // The compact nurse form has one Qualification box; it fills both qualification fields.
       if (form.qualification.trim()) body.nursingQualification = form.qualification.trim();
       if (form.nursingRegistrationNumber.trim()) body.nursingRegistrationNumber = form.nursingRegistrationNumber.trim();
+      body.availableShifts = form.availableShifts;
     }
 
     setBusy(true);
@@ -473,10 +555,10 @@ function RegisterModal({ type, onClose, onSaved }) {
         <div className="hms-form-grid">
           {isNurseForm ? (
             <>
-          <Field label="First name *"><input value={form.firstName} onChange={set('firstName')} /></Field>
-          <Field label="Last name *"><input value={form.lastName} onChange={set('lastName')} /></Field>
-          <Field label="Phone *"><input value={form.phone} onChange={set('phone')} /></Field>
-          <Field label="Email *"><input type="email" value={form.email} onChange={set('email')} /></Field>
+          <Field label="First name *"><input value={form.firstName} onChange={setName('firstName')} maxLength={80} placeholder="Letters only" /></Field>
+          <Field label="Last name *"><input value={form.lastName} onChange={setName('lastName')} maxLength={80} placeholder="Letters only" /></Field>
+          <Field label="Phone *"><input value={form.phone} onChange={setDigits('phone')} maxLength={10} inputMode="numeric" placeholder="10-digit mobile number" /></Field>
+          <Field label="Email *"><input type="email" value={form.email} onChange={set('email')} placeholder="name@gmail.com" /></Field>
           <Field label="Department">
             <select value={form.departmentId} onChange={set('departmentId')}>
               <option value="">None</option>
@@ -495,23 +577,24 @@ function RegisterModal({ type, onClose, onSaved }) {
               {['ACTIVE', 'ON_LEAVE'].map(item => <option key={item} value={item}>{titleCase(item)}</option>)}
             </select>
           </Field>
-          <Field label="Shift / schedule" wide>
+          <Field label="Available shifts" wide>
             <div className="hms-inline-form">
               {SHIFTS.map(shift => (
                 <label key={shift} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                  <input type="checkbox" style={{ width: 'auto' }} checked={form.availableShifts.includes(shift)} onChange={() => toggleShift(shift)} />
+                  <input type="checkbox" checked={form.availableShifts.includes(shift)} onChange={() => toggleShift(shift)} />
                   {titleCase(shift)}
                 </label>
               ))}
             </div>
           </Field>
+          
             </>
           ) : (
             <>
-          <Field label="First name *"><input value={form.firstName} onChange={set('firstName')} /></Field>
-          <Field label="Last name *"><input value={form.lastName} onChange={set('lastName')} /></Field>
-          <Field label="Email *"><input type="email" value={form.email} onChange={set('email')} /></Field>
-          <Field label="Phone *"><input value={form.phone} onChange={set('phone')} /></Field>
+          <Field label="First name *"><input value={form.firstName} onChange={setName('firstName')} maxLength={80} placeholder="Letters only" /></Field>
+          <Field label="Last name *"><input value={form.lastName} onChange={setName('lastName')} maxLength={80} placeholder="Letters only" /></Field>
+          <Field label="Email *"><input type="email" value={form.email} onChange={set('email')} placeholder="name@gmail.com" /></Field>
+          <Field label="Phone *"><input value={form.phone} onChange={setDigits('phone')} maxLength={10} inputMode="numeric" placeholder="10-digit mobile number" /></Field>
           <Field label="Gender"><select value={form.gender} onChange={set('gender')}>{GENDERS.map(item => <option key={item} value={item}>{titleCase(item)}</option>)}</select></Field>
           <Field label="Date of birth"><input type="date" value={form.dateOfBirth} onChange={set('dateOfBirth')} /></Field>
           <Field label="Department">
@@ -526,12 +609,19 @@ function RegisterModal({ type, onClose, onSaved }) {
 
           {isDoctor ? (
             <>
-              <Field label="Specialization *"><input value={form.specialization} onChange={set('specialization')} /></Field>
+              <Field label="Specialization *">
+  <select value={form.specialization} onChange={set('specialization')}>
+    <option value="">Select specialization</option>
+    {SPECIALIZATIONS.map(item => (
+      <option key={item} value={item}>{item}</option>
+    ))}
+  </select>
+</Field>
               <Field label="Medical registration no. *"><input value={form.medicalRegistrationNumber} onChange={set('medicalRegistrationNumber')} /></Field>
-              <Field label="Registration council"><input value={form.registrationCouncil} onChange={set('registrationCouncil')} /></Field>
+            
               <Field label="OPD room"><input value={form.opdRoom} onChange={set('opdRoom')} /></Field>
               <Field label="Consultation fee"><input type="number" min="0" step="0.01" value={form.consultationFee} onChange={set('consultationFee')} /></Field>
-              <Field label="Profile / bio" wide><textarea value={form.bio} onChange={set('bio')} /></Field>
+              
             </>
           ) : (
             <>
@@ -551,7 +641,7 @@ function RegisterModal({ type, onClose, onSaved }) {
           )}
             </>
           )}
-          {!isNurseForm && <Field label="Address" wide><textarea value={form.address} onChange={set('address')} /></Field>}
+          
         </div>
 
         <p className="hms-muted">The staff ID is generated automatically when you save. Registering creates the staff record only; create the login afterwards from the staff member's profile.</p>
@@ -565,21 +655,176 @@ function RegisterModal({ type, onClose, onSaved }) {
   );
 }
 
+function EditStaffModal({ member, onClose, onSaved }) {
+  const { toast } = useFeedback();
+  const isDoctor = member.type === 'DOCTOR';
+  const departments = useAsync(() => api('/staff/departments').then(res => res.data || []), []);
+  const [form, setForm] = useState({
+    firstName: member.firstName || '',
+    lastName: member.lastName || '',
+    phone: member.phone || '',
+    email: member.email || '',
+    departmentId: member.department?.id || '',
+    qualification: member.qualification || member.nurse?.nursingQualification || '',
+    experienceYears: String((member.doctor || member.nurse)?.experienceYears ?? 0),
+    specialization: member.doctor?.specialization || '',
+    opdRoom: member.doctor?.opdRoom || '',
+    consultationFee: String(member.doctor?.consultationFee ?? 0),
+    acceptsAppointments: member.doctor?.acceptsAppointments !== false,
+    bio: member.doctor?.bio || '',
+    availableShifts: member.nurse?.availableShifts || []
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const set = key => event => setForm(previous => ({ ...previous, [key]: event.target.value }));
+  const setName = key => event => setForm(previous => ({ ...previous, [key]: onlyNameChars(event.target.value) }));
+  const setDigits = key => event => setForm(previous => ({ ...previous, [key]: onlyTenDigits(event.target.value) }));
+  const toggleShift = shift => setForm(previous => ({
+    ...previous,
+    availableShifts: previous.availableShifts.includes(shift)
+      ? previous.availableShifts.filter(item => item !== shift)
+      : [...previous.availableShifts, shift]
+  }));
+
+  async function submit(event) {
+    event.preventDefault();
+    setError('');
+
+    const firstName = form.firstName.trim();
+    const lastName = form.lastName.trim();
+    const email = form.email.trim();
+    const phone = form.phone.trim();
+
+    if (!firstName || !lastName) return setError('First and last name are required.');
+    if (!NAME_PATTERN.test(firstName) || !NAME_PATTERN.test(lastName)) return setError('Names can contain letters (A-Z) and spaces only.');
+    if (!PHONE_10_PATTERN.test(phone)) return setError('Phone number must be exactly 10 digits.');
+    if (!GMAIL_PATTERN.test(email)) return setError('Email must end with @gmail.com.');
+    if (isDoctor && !form.specialization.trim()) return setError('Specialization is required.');
+
+    const body = {
+      firstName,
+      lastName,
+      phone,
+      email,
+      departmentId: form.departmentId || null,
+      qualification: form.qualification.trim() || null,
+      experienceYears: Number(form.experienceYears || 0)
+    };
+
+    if (isDoctor) {
+      body.specialization = form.specialization.trim();
+      body.opdRoom = form.opdRoom.trim() || null;
+      body.consultationFee = Number(form.consultationFee || 0);
+      body.acceptsAppointments = Boolean(form.acceptsAppointments);
+      body.bio = form.bio.trim() || null;
+    } else {
+      body.nursingQualification = form.qualification.trim() || null;
+      body.availableShifts = form.availableShifts;
+    }
+
+    setBusy(true);
+
+    try {
+      const res = await api(`/staff/directory/${member.id}`, { method: 'PATCH', body });
+
+      toast.success(res.message || 'Staff profile updated.');
+      onSaved();
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={`Edit ${isDoctor ? `Dr. ${fullName(member)}` : fullName(member)}`} onClose={onClose} size={isDoctor ? 'large' : undefined}>
+      <form onSubmit={submit} noValidate>
+        {error && <div className="hms-error" role="alert">{error}</div>}
+        <div className="hms-form-grid">
+          <Field label="First name *"><input value={form.firstName} onChange={setName('firstName')} maxLength={80} /></Field>
+          <Field label="Last name *"><input value={form.lastName} onChange={setName('lastName')} maxLength={80} /></Field>
+          <Field label="Phone *"><input value={form.phone} onChange={setDigits('phone')} maxLength={10} inputMode="numeric" /></Field>
+          <Field label="Email *"><input type="email" value={form.email} onChange={set('email')} /></Field>
+          <Field label="Department">
+            <select value={form.departmentId} onChange={set('departmentId')}>
+              <option value="">None</option>
+              {(departments.data || []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Qualification"><input value={form.qualification} onChange={set('qualification')} /></Field>
+          <Field label="Experience (years)"><input type="number" min="0" max="70" value={form.experienceYears} onChange={set('experienceYears')} /></Field>
+
+          {isDoctor ? (
+            <>
+              <Field label="Specialization *">
+                <select value={form.specialization} onChange={set('specialization')}>
+                  <option value="">Select specialization</option>
+                  {[...new Set([form.specialization, ...SPECIALIZATIONS].filter(Boolean))].map(item => (
+                    <option key={item} value={item}>{item}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="OPD room"><input value={form.opdRoom} onChange={set('opdRoom')} /></Field>
+              <Field label="Consultation fee"><input type="number" min="0" step="0.01" value={form.consultationFee} onChange={set('consultationFee')} /></Field>
+              <Field label="Appointments" wide>
+                <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <input type="checkbox" checked={form.acceptsAppointments} onChange={event => setForm(prev => ({ ...prev, acceptsAppointments: event.target.checked }))} />
+                  Accepts appointments
+                </label>
+              </Field>
+              <Field label="Bio" wide><textarea value={form.bio} maxLength={2000} onChange={set('bio')} /></Field>
+            </>
+          ) : (
+            <Field label="Available shifts" wide>
+              <div className="hms-inline-form">
+                {SHIFTS.map(shift => (
+                  <label key={shift} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <input type="checkbox" checked={form.availableShifts.includes(shift)} onChange={() => toggleShift(shift)} />
+                    {titleCase(shift)}
+                  </label>
+                ))}
+              </div>
+            </Field>
+          )}
+        </div>
+
+        <div className="hms-modal-actions">
+          <button type="button" className="hms-btn ghost" onClick={onClose}>Cancel</button>
+          <button type="submit" className="hms-btn primary" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 export default function Staff({ type }) {
   const { can, user } = useAuth();
   // The server enforces this too; here it only decides which buttons to show.
   const isStaffAdmin = ADMIN_ROLES.includes(user.role);
   const isDoctor = type === 'DOCTOR';
+  const [tab, setTab] = useState('directory');
   const [search, setSearch] = useState('');
+  const [departmentFilter, setDepartmentFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
   const [selected, setSelected] = useState(null);
+  const [editing, setEditing] = useState(null);
   const [schedule, setSchedule] = useState(null);
   const [registering, setRegistering] = useState(false);
   const [issued, setIssued] = useState(null);
+  const [statusBusy, setStatusBusy] = useState('');
+  const { toast } = useFeedback();
   const query = useDebounced(search);
 
+  const departments = useAsync(() => (can('staff:read') ? api('/staff/departments').then(res => res.data || []) : Promise.resolve([])), []);
   const list = useAsync(() => api('/staff/directory', { params: { type, search: query } }).then(res => res.data), [type, query]);
-  const rows = list.data || [];
-  const showContact = rows.some(row => row.email !== undefined);
+  const allRows = list.data || [];
+  const rows = allRows.filter(member => {
+    if (departmentFilter && member.department?.id !== departmentFilter) return false;
+    if (statusFilter && member.status !== statusFilter) return false;
+    return true;
+  });
+  const showContact = allRows.some(row => row.email !== undefined);
 
   // Login accounts, for those who may read staff records (HR Manager can look, not change).
   const accountsList = useAsync(
@@ -587,82 +832,198 @@ export default function Staff({ type }) {
     [type]
   );
   const accountRows = Object.fromEntries((accountsList.data || []).map(row => [row.employeeId, row]));
+  const currentHospitalHead = isDoctor
+    ? (accountsList.data || []).find(row => row.type === 'DOCTOR' && row.account?.role?.key === 'HOSPITAL_ADMIN') || null
+    : null;
   const showAccounts = can('staff:read');
+  const activeMember = selected ? (allRows.find(item => item.id === selected.id) || selected) : null;
+
+  const activeCount = allRows.filter(member => member.status === 'ACTIVE').length;
+  const onLeaveCount = allRows.filter(member => member.status === 'ON_LEAVE').length;
+  const loginCount = allRows.filter(member => accountRows[member.id]?.account?.isActive).length;
+  const fourthCount = isDoctor
+    ? allRows.filter(member => (member.doctor?.schedules || []).length > 0).length
+    : allRows.filter(member => (member.nurse?.availableShifts || []).length > 0).length;
+  const deptOptions = departments.data?.length
+    ? departments.data
+    : Array.from(new Map(allRows.filter(r => r.department).map(r => [r.department.id, r.department])).values());
+
+  async function updateStatus(member, status) {
+    if (!isStaffAdmin || statusBusy) return;
+    if (!['ACTIVE', 'ON_LEAVE'].includes(status)) return;
+
+    setStatusBusy(member.id);
+
+    try {
+      await api(`/staff/directory/${member.id}/status`, {
+        method: 'PATCH',
+        body: { status }
+      });
+
+      toast.success('Employment status updated.');
+      list.reload();
+    } catch (error) {
+      toast.error(error);
+      list.reload();
+    } finally {
+      setStatusBusy('');
+    }
+  }
 
   return (
     <>
       <PageHeader
         title={isDoctor ? 'Doctors' : 'Nurses'}
-        subtitle={isDoctor ? 'Doctor profiles, specializations and weekly availability' : 'Nurse profiles and shifts'}
+        subtitle={isDoctor ? 'Doctor profiles, specializations and weekly availability' : 'Nurse profiles, ward assignments and shift roster'}
         actions={can('staff:create') && isStaffAdmin && <button type="button" className="hms-btn primary" onClick={() => setRegistering(true)}>+ Register {isDoctor ? 'doctor' : 'nurse'}</button>}
       />
 
-      <Panel flush>
-        <div className="hms-panel-body">
-          <div className="hms-toolbar">
-            <SearchBox value={search} onChange={setSearch} placeholder={isDoctor ? 'Search by name, code or specialization' : 'Search by name or code'} />
-          </div>
-          <ErrorBanner error={list.error} onRetry={list.reload} />
-        </div>
-
-        {list.loading && !list.data ? <Spinner /> : rows.length === 0 && !list.error ? (
-          <EmptyState
-            title={query ? 'No staff match your search' : `No ${isDoctor ? 'doctors' : 'nurses'} registered yet`}
-            hint={can('staff:create') && isStaffAdmin && !query ? 'Use the Register button to add the first one.' : undefined}
-          />
-        ) : (
-          <div className="hms-table-wrap">
-            <table className="hms-table">
-              <thead>
-                <tr>
-                  <th>ID</th><th>Name</th><th>Department</th><th>{isDoctor ? 'Specialization' : 'Qualification'}</th><th>Experience</th>
-                  {isDoctor && <th className="num">Fee</th>}
-                  {showContact && <th>Contact</th>}
-                  <th>Status</th>{showAccounts && <th>Login</th>}<th />
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map(member => (
-                  <tr key={member.id}>
-                    <td>{member.employeeCode}</td>
-                    <td><button type="button" className="hms-link" onClick={() => setSelected(member)}>{isDoctor ? 'Dr. ' : ''}{fullName(member)}</button></td>
-                    <td>{member.department?.name || '—'}</td>
-                    <td>{isDoctor ? member.doctor?.specialization : member.nurse?.nursingQualification || member.qualification || '—'}</td>
-                    <td>{(member.doctor || member.nurse)?.experienceYears ?? 0} yrs</td>
-                    {isDoctor && <td className="num">{formatMoney(member.doctor?.consultationFee)}</td>}
-                    {showContact && <td>{member.phone || '—'}<br /><small className="hms-muted">{member.email}</small></td>}
-                    <td><Badge value={member.status} /></td>
-                    {showAccounts && (
-                      <td>
-                        {accountRows[member.id]?.account
-                          ? <Badge value={accountRows[member.id].account.locked ? 'SUSPENDED' : accountRows[member.id].account.isActive ? 'ACTIVE' : 'INACTIVE'} label={accountRows[member.id].account.locked ? 'locked' : accountRows[member.id].account.isActive ? 'has login' : 'login off'} />
-                          : <span className="hms-muted">{accountsList.loading ? '…' : 'No login'}</span>}
-                      </td>
-                    )}
-                    <td className="actions"><button type="button" className="hms-btn small ghost" onClick={() => setSelected(member)}>Profile</button></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+      <div className="hms-stats">
+        <StatCard label={isDoctor ? 'Total doctors' : 'Total nurses'} value={allRows.length} loading={list.loading && !list.data} />
+        <StatCard label="Active staff" value={activeCount} hint={`${onLeaveCount} on leave`} tone="success" loading={list.loading && !list.data} />
+        {showAccounts && (
+          <StatCard label="Active logins" value={loginCount} hint={`${allRows.length - loginCount} without active login`} loading={accountsList.loading && !accountsList.data} />
         )}
-        <p className="hms-count">{rows.length} {isDoctor ? 'doctor' : 'nurse'}{rows.length === 1 ? '' : 's'}</p>
-      </Panel>
+        <StatCard
+          label={isDoctor ? 'Scheduled doctors' : 'Shifts configured'}
+          value={fourthCount}
+          hint={isDoctor ? 'with weekly OPD slots' : 'with shift preferences'}
+          tone={fourthCount ? 'success' : 'warning'}
+          loading={list.loading && !list.data}
+        />
+      </div>
 
-      {selected && !schedule && (
+      {!isDoctor && (
+        <Tabs
+          value={tab}
+          onChange={setTab}
+          tabs={[{ value: 'directory', label: 'Nurse directory' }, { value: 'duty', label: 'Duty chart' }]}
+        />
+      )}
+
+      {!isDoctor && tab === 'duty' ? (
+        <NurseDutyChart />
+      ) : (
+        <Panel flush>
+          <div className="hms-panel-body">
+            <div className="hms-toolbar">
+              <SearchBox value={search} onChange={setSearch} placeholder={isDoctor ? 'Search by name, code or specialization' : 'Search by name or code'} />
+              {deptOptions.length > 0 && (
+                <select className="hms-input" style={{ width: 'auto' }} value={departmentFilter} onChange={event => setDepartmentFilter(event.target.value)} aria-label="Filter by department">
+                  <option value="">All departments</option>
+                  {deptOptions.map(dept => <option key={dept.id} value={dept.id}>{dept.name}</option>)}
+                </select>
+              )}
+              <select className="hms-input" style={{ width: 'auto' }} value={statusFilter} onChange={event => setStatusFilter(event.target.value)} aria-label="Filter by status">
+                <option value="">All statuses</option>
+                <option value="ACTIVE">Active</option>
+                <option value="ON_LEAVE">On Leave</option>
+              </select>
+              {(search || departmentFilter || statusFilter) && (
+                <button type="button" className="hms-btn ghost" onClick={() => { setSearch(''); setDepartmentFilter(''); setStatusFilter(''); }}>Clear</button>
+              )}
+            </div>
+            <ErrorBanner error={list.error} onRetry={list.reload} />
+          </div>
+
+          {list.loading && !list.data ? <Spinner /> : rows.length === 0 && !list.error ? (
+            <EmptyState
+              title={(query || departmentFilter || statusFilter) ? 'No staff match your filters' : `No ${isDoctor ? 'doctors' : 'nurses'} registered yet`}
+              hint={can('staff:create') && isStaffAdmin && !query && !departmentFilter && !statusFilter ? 'Use the Register button to add the first one.' : undefined}
+            />
+          ) : (
+            <div className="hms-table-wrap">
+              <table className="hms-table">
+                <thead>
+                  <tr>
+                    <th>ID</th><th>Name</th><th>Department</th><th>{isDoctor ? 'Specialization' : 'Qualification'}</th><th>Experience</th>
+                    {isDoctor && <th className="num">Fee</th>}
+                    {showContact && <th>Contact</th>}
+                    <th>Status</th>{showAccounts && <th>Login</th>}<th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map(member => (
+                    <tr key={member.id}>
+                      <td>{member.employeeCode}</td>
+                      <td>
+                        <button type="button" className="hms-link" onClick={() => setSelected(member)}>{isDoctor ? 'Dr. ' : ''}{fullName(member)}</button>
+                        {accountRows[member.id]?.account?.role?.key === 'HOSPITAL_ADMIN' && <> <Badge value="INFO" label="Hospital Head" /></>}
+                      </td>
+                      <td>{member.department?.name || '—'}</td>
+                      <td>{isDoctor ? member.doctor?.specialization : member.nurse?.nursingQualification || member.qualification || '—'}</td>
+                      <td>{(member.doctor || member.nurse)?.experienceYears ?? 0} yrs</td>
+                      {isDoctor && <td className="num">{formatMoney(member.doctor?.consultationFee)}</td>}
+                      {showContact && <td>{member.phone || '—'}<br /><small className="hms-muted">{member.email}</small></td>}
+                      <td>
+                        {isStaffAdmin ? (
+                          <select
+                            className="hms-input"
+                            value={member.status}
+                            disabled={Boolean(statusBusy)}
+                            onChange={event => updateStatus(member, event.target.value)}
+                            aria-label={`Employment status for ${fullName(member)}`}
+                            style={{
+                              width: 'auto',
+                              minWidth: 118,
+                              padding: '5px 9px',
+                              fontSize: 13,
+                              cursor: statusBusy ? 'wait' : 'pointer'
+                            }}
+                          >
+                            <option value="ACTIVE">Active</option>
+                            <option value="ON_LEAVE">On Leave</option>
+                          </select>
+                        ) : (
+                          <Badge value={member.status} />
+                        )}
+                      </td>
+                      {showAccounts && (
+                        <td>
+                          {accountRows[member.id]?.account
+                            ? <Badge
+                                value={accountRows[member.id].account.locked ? 'SUSPENDED' : accountRows[member.id].account.role?.key === 'HOSPITAL_ADMIN' ? 'INFO' : accountRows[member.id].account.isActive ? 'ACTIVE' : 'INACTIVE'}
+                                label={accountRows[member.id].account.locked ? 'locked' : accountRows[member.id].account.isActive ? (accountRows[member.id].account.role?.key === 'HOSPITAL_ADMIN' ? 'Hospital Head' : 'has login') : 'login off'}
+                              />
+                            : <span className="hms-muted">{accountsList.loading ? '…' : 'No login'}</span>}
+                        </td>
+                      )}
+                      <td className="actions">
+                        {can('staff:update') && isStaffAdmin && (
+                          <>
+                            <button type="button" className="hms-btn small ghost" onClick={() => setEditing(member)}>Edit</button>{' '}
+                          </>
+                        )}
+                        <button type="button" className="hms-btn small ghost" onClick={() => setSelected(member)}>Profile</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="hms-count">{rows.length} {isDoctor ? 'doctor' : 'nurse'}{rows.length === 1 ? '' : 's'}</p>
+        </Panel>
+      )}
+
+      {activeMember && !schedule && !editing && (
         <ProfileModal
-          member={selected}
+          member={activeMember}
           onClose={() => setSelected(null)}
+          canEditProfile={can('staff:update') && isStaffAdmin}
+          onEditProfile={() => setEditing(activeMember)}
           canEditSchedule={can('staff:update') && isStaffAdmin}
-          onEditSchedule={() => setSchedule(selected)}
-          accountRow={showAccounts ? accountRows[selected.id] : undefined}
+          onEditSchedule={() => setSchedule(activeMember)}
+          accountRow={showAccounts ? accountRows[activeMember.id] : undefined}
+          currentHospitalHead={currentHospitalHead}
           onAccountChanged={accountsList.reload}
           onIssued={setIssued}
           showWards={can('staff:read')}
           canManageWards={isStaffAdmin && can('staff:reassign_duties')}
         />
       )}
-      {schedule && <ScheduleModal doctor={schedule} onClose={() => setSchedule(null)} onSaved={() => { setSchedule(null); setSelected(null); list.reload(); }} />}
+      {editing && <EditStaffModal member={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); list.reload(); }} />}
+      {schedule && <ScheduleModal doctor={schedule} onClose={() => setSchedule(null)} onSaved={() => { setSchedule(null); list.reload(); }} />}
       {issued && <PasswordModal issued={issued} onClose={() => setIssued(null)} />}
       {registering && <RegisterModal type={type} onClose={() => setRegistering(false)} onSaved={() => { setRegistering(false); list.reload(); }} />}
     </>

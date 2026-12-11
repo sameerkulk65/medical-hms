@@ -722,3 +722,483 @@ test('insurance: permissions separate viewing from managing, and the summary is 
     assert.equal((await ctx.call('GET', '/insurance/summary')).status, 403, 'no insurance permission, no access');
     await ctx.server.close();
 });
+
+// ---- Laboratory invoicing ------------------------------------------------
+
+test('laboratory: summary calculates today lab revenue and order items can generate an invoice directly', async () => {
+    const order = {
+        id: UID(5),
+        orderNumber: 'LAB-2026-0009',
+        status: 'ORDERED',
+        priority: 'ROUTINE',
+        orderedAt: new Date(),
+        completedAt: null,
+        patientId: UID(6),
+        appointmentId: null,
+        patient: { id: UID(6), uhid: 'UHID-51', firstName: 'Asha', lastName: 'Rao', gender: 'FEMALE', dateOfBirth: new Date('1992-01-01') },
+        orderedBy: null,
+        samples: [],
+        items: [
+            {
+                id: UID(7),
+                status: 'ORDERED',
+                price: 550,
+                test: { id: UID(8), code: 'CBC', name: 'Complete Blood Count', unit: null, referenceRange: null, sampleType: 'Blood' },
+                result: null,
+                invoiceLines: []
+            }
+        ]
+    };
+
+    const invoices = [];
+    const fake = {
+        labOrder: {
+            groupBy: async () => [{ status: 'ORDERED', _count: { _all: 1 } }],
+            findFirst: async ({ where }) => (where.id === order.id ? order : null)
+        },
+        labTest: { count: async () => 12 },
+        labResult: { count: async () => 3 },
+        patient: { findUnique: async () => order.patient },
+        labOrderItem: {
+            findFirst: async ({ where }) => (where.id === UID(7) ? order.items[0] : null)
+        },
+        numberSequence: {
+            upsert: async () => ({ lastValue: invoices.length + 1 })
+        },
+        invoiceLine: {
+            findFirst: async ({ where }) => {
+                const hit = order.items[0].invoiceLines[0];
+                return hit && hit.labOrderItemId === where.labOrderItemId ? { id: UID(9) } : null;
+            },
+            findMany: async () => order.items[0].invoiceLines
+        },
+        invoice: {
+            create: async ({ data }) => {
+                const created = {
+                    id: UID('a'),
+                    invoiceNumber: data.invoiceNumber,
+                    patientId: data.patientId,
+                    appointmentId: data.appointmentId,
+                    status: data.status,
+                    issuedAt: data.issuedAt,
+                    dueDate: data.dueDate,
+                    subtotal: data.subtotal,
+                    discount: data.discount,
+                    tax: data.tax,
+                    total: data.total,
+                    amountPaid: 0,
+                    patient: order.patient,
+                    lines: data.lines.create.map((line, i) => ({ id: UID(i + 1), ...line })),
+                    payments: []
+                };
+                invoices.push(created);
+                order.items[0].invoiceLines.push({
+                    ...created.lines[0],
+                    invoiceId: created.id,
+                    invoice: { id: created.id, invoiceNumber: created.invoiceNumber, status: created.status, total: created.total, amountPaid: 0, issuedAt: created.issuedAt }
+                });
+                return created;
+            }
+        }
+    };
+
+    const { server, call } = await boot(makeUser('LAB_TECHNICIAN', [['lab:read'], ['lab:process']]), fake);
+
+    try {
+        const beforeSummary = await (await call('GET', '/lab/summary')).json();
+        assert.equal(beforeSummary.data.revenueToday, 0);
+
+        const invRes = await call('POST', `/lab/orders/${order.id}/invoice`, { itemId: UID(7) });
+        assert.equal(invRes.status, 201);
+        const invJson = await invRes.json();
+        assert.equal(invJson.data.invoice.total, 550);
+        assert.equal(invJson.data.order.unbilledCount, 0);
+        assert.equal(invJson.data.order.items[0].invoiced, true);
+
+        const dupRes = await call('POST', `/lab/orders/${order.id}/invoice`, { itemId: UID(7) });
+        assert.equal(dupRes.status, 409);
+
+        const afterSummary = await (await call('GET', '/lab/summary')).json();
+        assert.equal(afterSummary.data.revenueToday, 550);
+        assert.equal(afterSummary.data.invoicedTodayCount, 1);
+    } finally {
+        await server.close();
+    }
+});
+
+test('dashboard printed tracking and appointment prescription sheet endpoints work cleanly', async () => {
+    const printedLogs = [];
+    const appointment = {
+        id: UID('b'),
+        appointmentNumber: 'APT-2026-0101',
+        patientId: UID('c'),
+        doctorId: UID('d'),
+        status: 'SCHEDULED',
+        scheduledStart: new Date(),
+        reason: 'Fever with body ache',
+        patient: {
+            id: UID('c'),
+            uhid: 'UHID-81',
+            firstName: 'Ramesh',
+            lastName: 'Patil',
+            gender: 'MALE',
+            dateOfBirth: new Date('1981-01-01'),
+            allergies: 'NKDA'
+        },
+        doctor: {
+            specialization: 'General Medicine',
+            medicalRegistrationNumber: 'KMC-5511',
+            employee: { firstName: 'Rajesh', lastName: 'Kulkarni' }
+        }
+    };
+
+    const fake = {
+        auditLog: {
+            create: async ({ data }) => { printedLogs.push({ ...data, createdAt: new Date() }); return data; },
+            findMany: async ({ where }) => {
+                const allowed = where?.entityId?.in;
+                return printedLogs.filter(row => row.action === 'DOCUMENT_PRINTED' && (!allowed || allowed.includes(row.entityId)));
+            }
+        },
+        appointment: {
+            findUnique: async ({ where }) => (where.id === appointment.id ? appointment : null)
+        },
+        prescription: { findFirst: async () => null },
+        vitalSign: {
+            findFirst: async () => ({
+                recordedAt: new Date(),
+                systolic: 126,
+                diastolic: 82,
+                pulse: 78,
+                temperatureC: 37,
+                spo2: 99,
+                respiratoryRate: 18
+            })
+        }
+    };
+
+    const { server, call } = await boot(makeUser('RECEPTIONIST', [['appointments:read', 'ALL']]), fake);
+
+    try {
+        const sheetRes = await call('GET', `/appointments/${appointment.id}/prescription-sheet`);
+        assert.equal(sheetRes.status, 200);
+        const sheet = await sheetRes.json();
+        assert.equal(sheet.data.appointment.patient.firstName, 'Ramesh');
+        assert.equal(sheet.data.vitals.systolic, 126);
+
+        const markRes = await call('POST', '/dashboard/printed', { docKey: `appointment-rx:${appointment.id}`, label: 'Prescription · Ramesh Patil' });
+        assert.equal(markRes.status, 200);
+
+        const lookupRes = await call('GET', `/dashboard/printed?keys=appointment-rx:${appointment.id},missing:1`);
+        assert.equal(lookupRes.status, 200);
+        const lookup = await lookupRes.json();
+        assert.ok(lookup.data.printed[`appointment-rx:${appointment.id}`]);
+        assert.equal(lookup.data.printed['missing:1'], undefined);
+    } finally {
+        await server.close();
+    }
+});
+
+test('laboratory: collected sample shows sample status immediately and advances to report ready after 30 min', async () => {
+    const freshCollectedAt = new Date(Date.now() - 5 * 60 * 1000);
+    const readyCollectedAt = new Date(Date.now() - 31 * 60 * 1000);
+    const updatedOrders = [];
+
+    const makeOrderRow = (id, collectedAt, status = 'SAMPLE_COLLECTED') => ({
+        id,
+        orderNumber: 'LAB-2026-0099',
+        status,
+        priority: 'ROUTINE',
+        orderedAt: new Date(Date.now() - 40 * 60 * 1000),
+        completedAt: status === 'COMPLETED' ? new Date(collectedAt.getTime() + 30 * 60 * 1000) : null,
+        patientId: UID('e'),
+        patient: { id: UID('e'), uhid: 'UHID-99', firstName: 'Sita', lastName: 'Devi', gender: 'FEMALE', dateOfBirth: new Date('1990-01-01') },
+        orderedBy: null,
+        samples: [{ id: UID('f'), barcode: 'SMP-1', sampleType: 'Blood', collectedAt }],
+        items: [{ id: UID(1), status, price: 300, test: { id: UID(2), code: 'CBC', name: 'CBC', unit: null, referenceRange: null, sampleType: 'Blood' }, result: null, invoiceLines: [] }]
+    });
+
+    const orders = [
+        makeOrderRow(UID(3), freshCollectedAt),
+        makeOrderRow(UID(4), readyCollectedAt)
+    ];
+
+    const fake = {
+        $transaction: async fn => fn(fake),
+        labOrder: {
+            count: async () => orders.length,
+            findMany: async ({ select } = {}) => {
+                if (select?.samples) {
+                    return orders.filter(row => row.samples[0].collectedAt <= new Date(Date.now() - 30 * 60 * 1000));
+                }
+                return orders;
+            },
+            update: async ({ where, data }) => {
+                const target = orders.find(row => row.id === where.id);
+                if (target) {
+                    target.status = data.status;
+                    target.completedAt = data.completedAt;
+                    updatedOrders.push(where.id);
+                }
+                return target;
+            }
+        },
+        labOrderItem: {
+            updateMany: async ({ where, data }) => {
+                const target = orders.find(row => row.id === where.orderId);
+                if (target) target.items.forEach(item => { item.status = data.status; });
+                return { count: 1 };
+            }
+        }
+    };
+
+    const { server, call } = await boot(makeUser('LAB_TECHNICIAN', [['lab:read'], ['lab:process']]), fake);
+
+    try {
+        const res = await call('GET', '/lab/orders');
+        assert.equal(res.status, 200);
+        const body = await res.json();
+
+        assert.equal(updatedOrders.length, 1);
+        assert.equal(updatedOrders[0], UID(4));
+
+        const recent = body.data.find(row => row.id === UID(3));
+        assert.equal(recent.sampleStatus, 'COLLECTED');
+        assert.equal(recent.reportStatus, 'PENDING_TIMER');
+        assert.ok(recent.remainingMinutes >= 24 && recent.remainingMinutes <= 26);
+
+        const elapsed = body.data.find(row => row.id === UID(4));
+        assert.equal(elapsed.sampleStatus, 'COLLECTED');
+        assert.equal(elapsed.status, 'COMPLETED');
+        assert.equal(elapsed.reportStatus, 'READY');
+    } finally {
+        await server.close();
+    }
+});
+
+test('laboratory: multiple unbilled tests for a patient generate one consolidated invoice', async () => {
+    const order = {
+        id: UID(5),
+        orderNumber: 'LAB-2026-0200',
+        status: 'ORDERED',
+        priority: 'ROUTINE',
+        orderedAt: new Date(),
+        completedAt: null,
+        patientId: UID(6),
+        appointmentId: null,
+        patient: { id: UID(6), uhid: 'UHID-200', firstName: 'Kiran', lastName: 'Joshi', gender: 'MALE', dateOfBirth: new Date('1988-01-01') },
+        orderedBy: null,
+        samples: [],
+        items: [
+            { id: UID(7), status: 'ORDERED', price: 300, test: { id: UID(8), code: 'CBC', name: 'CBC', unit: null, referenceRange: null, sampleType: 'Blood' }, result: null, invoiceLines: [] },
+            { id: UID(9), status: 'ORDERED', price: 700, test: { id: UID('a'), code: 'LIPID', name: 'Lipid Profile', unit: null, referenceRange: null, sampleType: 'Blood' }, result: null, invoiceLines: [] }
+        ]
+    };
+
+    let createdInvoices = 0;
+    const fake = {
+        labOrder: {
+            findFirst: async ({ where }) => (where.id === order.id ? order : null)
+        },
+        patient: { findUnique: async () => order.patient },
+        labOrderItem: {
+            findMany: async () => order.items.map(item => ({ ...item, order: { orderNumber: order.orderNumber } })),
+            findFirst: async ({ where }) => order.items.find(item => item.id === where.id) || null
+        },
+        numberSequence: { upsert: async () => ({ lastValue: createdInvoices + 1 }) },
+        invoiceLine: {
+            findFirst: async () => null,
+            findMany: async () => []
+        },
+        invoice: {
+            create: async ({ data }) => {
+                createdInvoices += 1;
+                return {
+                    id: UID('b'),
+                    invoiceNumber: data.invoiceNumber,
+                    patientId: data.patientId,
+                    appointmentId: data.appointmentId,
+                    status: data.status,
+                    issuedAt: data.issuedAt,
+                    dueDate: data.dueDate,
+                    subtotal: data.subtotal,
+                    discount: data.discount,
+                    tax: data.tax,
+                    total: data.total,
+                    amountPaid: 0,
+                    patient: order.patient,
+                    lines: data.lines.create.map((line, i) => ({ id: UID(i + 1), ...line })),
+                    payments: []
+                };
+            }
+        }
+    };
+
+    const { server, call } = await boot(makeUser('LAB_TECHNICIAN', [['lab:read'], ['lab:process']]), fake);
+
+    try {
+        const res = await call('POST', `/lab/orders/${order.id}/invoice`, {});
+        assert.equal(res.status, 201);
+        const body = await res.json();
+        assert.equal(createdInvoices, 1);
+        assert.equal(body.data.invoice.lines.length, 2);
+        assert.equal(body.data.invoice.total, 1000);
+    } finally {
+        await server.close();
+    }
+});
+
+test('clinical staff (doctor/nurse) see lab report status and results without invoice visibility or invoice generation', async () => {
+    const now = new Date();
+    const order = {
+        id: UID(1),
+        orderNumber: 'LAB-2026-0999',
+        status: 'COMPLETED',
+        priority: 'ROUTINE',
+        orderedAt: now,
+        completedAt: now,
+        patientId: UID(2),
+        appointmentId: null,
+        patient: { id: UID(2), uhid: 'MRN-STAFF-1', firstName: 'Rohan', lastName: 'Kulkarni', gender: 'MALE', dateOfBirth: '1991-03-14' },
+        orderedBy: { employee: { firstName: 'Ananya', lastName: 'Sharma' } },
+        samples: [{ id: UID(3), barcode: 'SMP-001', sampleType: 'Blood', collectedAt: new Date(now.getTime() - 40 * 60 * 1000) }],
+        items: [{
+            id: UID(4),
+            status: 'COMPLETED',
+            price: 450,
+            test: { id: UID(5), code: 'CBC', name: 'Complete Blood Count', unit: 'g/dL', referenceRange: '12-16', sampleType: 'Blood' },
+            result: {
+                value: '13.8',
+                unit: 'g/dL',
+                referenceRange: '12-16',
+                flag: 'NORMAL',
+                remarks: 'Within normal limits',
+                resultAt: now,
+                verifiedAt: now
+            },
+            invoiceLines: [{
+                invoiceId: UID(6),
+                invoice: { id: UID(6), invoiceNumber: 'INV-2026-0777', status: 'ISSUED', total: 450, amountPaid: 0, issuedAt: now }
+            }]
+        }]
+    };
+
+    const fake = {
+        labOrder: {
+            count: async () => 1,
+            findMany: async () => [order],
+            findFirst: async () => order,
+            groupBy: async () => [{ status: 'COMPLETED', _count: { _all: 1 } }]
+        },
+        labTest: { count: async () => 12 },
+        labResult: { count: async () => 1 }
+    };
+
+    const doctor = makeUser('DOCTOR', [['lab:read', 'ASSIGNED'], ['lab:order', 'ASSIGNED']], { employeeId: UID(9) });
+    const { server, call } = await boot(doctor, fake);
+
+    try {
+        const listRes = await call('GET', '/lab/orders');
+        assert.equal(listRes.status, 200);
+        const listBody = await listRes.json();
+        const row = listBody.data[0];
+
+        assert.equal(row.reportStatus, 'VERIFIED');
+        assert.equal(row.items[0].result.value, '13.8');
+        assert.equal(row.items[0].result.verified, true);
+        assert.equal(row.invoice, null);
+        assert.equal(row.totalAmount, null);
+        assert.equal(row.unbilledAmount, null);
+        assert.equal(row.unbilledCount, 0);
+        assert.equal(row.items[0].invoice, null);
+        assert.equal(row.items[0].price, null);
+
+        const summaryRes = await call('GET', '/lab/summary');
+        assert.equal(summaryRes.status, 200);
+        const summaryBody = await summaryRes.json();
+        assert.equal(summaryBody.data.verifiedReports, 1);
+        assert.equal(summaryBody.data.revenueToday, null);
+
+        const postInv = await call('POST', `/lab/orders/${order.id}/invoice`, {});
+        assert.equal(postInv.status, 403);
+
+        const getInv = await call('GET', `/lab/invoices/${UID(6)}`);
+        assert.equal(getInv.status, 403);
+    } finally {
+        await server.close();
+    }
+});
+
+test('pharmacy: bundle pack sizes convert received bundles and per-bundle purchase price to unit stock', async () => {
+    const createdBatchCalls = [];
+    const movements = [];
+    const futureExpiry = new Date(Date.now() + 365 * 86400000);
+    const medicine = {
+        id: UID(1),
+        name: 'Amoxicillin Syrup',
+        genericName: 'Amoxicillin',
+        strength: '100 ml',
+        form: 'SYRUP',
+        manufacturer: 'Cipla',
+        sellingPrice: 80,
+        packSize: 12,
+        packUnit: 'Box',
+        reorderLevel: 24,
+        isActive: true,
+        category: { id: UID(2), name: 'Antibiotics' },
+        batches: []
+    };
+
+    const fake = {
+        $transaction: async fn => fn(fake),
+        medicine: {
+            findUnique: async () => ({ id: medicine.id, isActive: true, packSize: medicine.packSize, packUnit: medicine.packUnit }),
+            findMany: async () => [medicine]
+        },
+        medicineBatch: {
+            findUnique: async () => null,
+            create: async ({ data }) => {
+                const row = { id: UID(3), ...data };
+                createdBatchCalls.push(row);
+                medicine.batches.push(row);
+                return row;
+            }
+        },
+        stockMovement: {
+            create: async ({ data }) => {
+                movements.push(data);
+                return data;
+            }
+        }
+    };
+
+    const pharmacist = makeUser('PHARMACIST', [['pharmacy:read'], ['pharmacy:manage']], { id: UID(9) });
+    const { server, call } = await boot(pharmacist, fake);
+
+    try {
+        const res = await call('POST', `/pharmacy/medicines/${medicine.id}/stock`, {
+            batchNumber: 'SYR-BOX-01',
+            expiryDate: futureExpiry.toISOString(),
+            bundles: 3,
+            unitsPerBundle: 12,
+            pricePerBundle: 720
+        });
+        assert.equal(res.status, 201);
+        assert.equal(createdBatchCalls[0].quantity, 36);
+        assert.equal(createdBatchCalls[0].purchasePrice, 60);
+        assert.equal(movements[0].quantityChange, 36);
+
+        const listRes = await call('GET', '/pharmacy/medicines');
+        assert.equal(listRes.status, 200);
+        const listBody = await listRes.json();
+        const item = listBody.data[0];
+        assert.equal(item.stock, 36);
+        assert.equal(item.packSize, 12);
+        assert.equal(item.packUnit, 'Box');
+        assert.equal(item.bundlesInStock, 3);
+        assert.equal(item.looseUnitsInStock, 0);
+        assert.equal(item.bundleSellingPrice, 960);
+    } finally {
+        await server.close();
+    }
+});

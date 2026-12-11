@@ -265,9 +265,9 @@ test('integrity: the start-up protection lists match the migration files', () =>
     assert.deepEqual(names(/CREATE TRIGGER "([^"]+)"/g), [...integrity.TRIGGERS].sort());
     assert.deepEqual(names(/CREATE UNIQUE INDEX "(uq_[^"]+)"/g), [...integrity.PARTIAL_UNIQUE_INDEXES].sort());
     assert.deepEqual(names(/CONSTRAINT "(ck_[^"]+)" CHECK/g), [...integrity.CHECK_CONSTRAINTS].sort());
-    assert.equal(integrity.TRIGGERS.length, 35);
+    assert.equal(integrity.TRIGGERS.length, 36);
     assert.equal(integrity.PARTIAL_UNIQUE_INDEXES.length, 8);
-    assert.equal(integrity.CHECK_CONSTRAINTS.length, 27);
+    assert.equal(integrity.CHECK_CONSTRAINTS.length, 28);
 });
 
 // ---- error answers -----------------------------------------------------------------------------------------------------------

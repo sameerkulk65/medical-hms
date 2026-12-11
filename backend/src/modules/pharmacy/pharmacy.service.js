@@ -17,6 +17,12 @@ function fullName(person) {
 
 // ---- Medicines ---------------------------------------------------------
 
+function defaultPackUnit(form) {
+    if (form === 'TABLET' || form === 'CAPSULE') return 'Strip';
+    if (form === 'SYRUP' || form === 'DROPS' || form === 'INJECTION' || form === 'IV_FLUID') return 'Box';
+    return 'Pack';
+}
+
 function summariseMedicine(medicine) {
     const start = today();
     const nearLimit = new Date(start.getTime() + NEAR_EXPIRY_DAYS * 86400000);
@@ -35,6 +41,8 @@ function summariseMedicine(medicine) {
     }
 
     const reorderLevel = medicine.reorderLevel;
+    const packSize = Math.max(1, Number(medicine.packSize) || 1);
+    const packUnit = medicine.packUnit || (packSize > 1 ? defaultPackUnit(medicine.form) : 'Unit');
 
     return {
         id: medicine.id,
@@ -44,10 +52,15 @@ function summariseMedicine(medicine) {
         form: medicine.form,
         manufacturer: medicine.manufacturer,
         sellingPrice: medicine.sellingPrice,
+        packSize,
+        packUnit,
+        bundleSellingPrice: Math.round(Number(medicine.sellingPrice || 0) * packSize * 100) / 100,
         reorderLevel,
         isActive: medicine.isActive,
         category: medicine.category ? { id: medicine.category.id, name: medicine.category.name } : null,
         stock,
+        bundlesInStock: packSize > 1 ? Math.floor(stock / packSize) : stock,
+        looseUnitsInStock: packSize > 1 ? stock % packSize : 0,
         // Earliest expiry among batches that still hold stock (shown in the list so near-expiry is visible).
         nearestExpiry: medicine.batches.filter(batch => batch.quantity > 0).reduce((first, batch) => (!first || batch.expiryDate < first ? batch.expiryDate : first), null),
         expiredQuantity: expired,
@@ -86,7 +99,7 @@ async function listMedicines({ search, status, categoryId, includeInactive, page
             category: true,
             batches: { orderBy: { expiryDate: 'asc' } }
         },
-        orderBy: { name: 'asc' },
+        orderBy: [{ createdAt: 'desc' }, { name: 'asc' }],
         take: 2000
     });
 
@@ -129,7 +142,14 @@ async function listCategories() {
 }
 
 async function createCategory(name) {
-    return prisma.medicineCategory.create({ data: { name } });
+    const trimmed = String(name || '').trim();
+    const existing = await prisma.medicineCategory.findFirst({
+        where: { name: trimmed }
+    });
+
+    if (existing) return existing;
+
+    return prisma.medicineCategory.create({ data: { name: trimmed } });
 }
 
 async function renameCategory(id, name) {
@@ -161,8 +181,11 @@ async function updateMedicine(id, data) {
 
 // ---- Stock -------------------------------------------------------------
 
-async function receiveStock(medicineId, { batchNumber, expiryDate, quantity, purchasePrice, supplierId }, user) {
-    const medicine = await prisma.medicine.findUnique({ where: { id: medicineId }, select: { id: true, isActive: true } });
+async function receiveStock(medicineId, { batchNumber, expiryDate, quantity, bundles, unitsPerBundle, purchasePrice = 0, pricePerBundle, supplierId }, user) {
+    const medicine = await prisma.medicine.findUnique({
+        where: { id: medicineId },
+        select: { id: true, isActive: true, packSize: true, packUnit: true }
+    });
 
     if (!medicine) throw new HttpError(404, 'Medicine not found.');
     if (!medicine.isActive) throw new HttpError(409, 'This medicine is inactive.');
@@ -170,6 +193,17 @@ async function receiveStock(medicineId, { batchNumber, expiryDate, quantity, pur
     if (expiryDate <= today()) {
         throw new HttpError(400, 'Expiry date must be in the future.');
     }
+
+    const pack = Math.max(1, Number(unitsPerBundle) || Number(medicine.packSize) || 1);
+    const totalUnits = bundles != null ? Number(bundles) * pack : Number(quantity);
+
+    if (!Number.isInteger(totalUnits) || totalUnits < 1 || totalUnits > 1000000) {
+        throw new HttpError(400, 'Total received units must be between 1 and 1,000,000.');
+    }
+
+    const unitPurchasePrice = pricePerBundle != null && Number(pricePerBundle) >= 0
+        ? Math.round((Number(pricePerBundle) / pack) * 100) / 100
+        : Number(purchasePrice || 0);
 
     return prisma.$transaction(async tx => {
         const existing = await tx.medicineBatch.findUnique({
@@ -183,10 +217,10 @@ async function receiveStock(medicineId, { batchNumber, expiryDate, quantity, pur
         const batch = existing
             ? await tx.medicineBatch.update({
                 where: { id: existing.id },
-                data: { quantity: { increment: quantity } }
+                data: { quantity: { increment: totalUnits } }
             })
             : await tx.medicineBatch.create({
-                data: { medicineId, batchNumber, expiryDate, quantity, purchasePrice, supplierId: supplierId || null }
+                data: { medicineId, batchNumber, expiryDate, quantity: totalUnits, purchasePrice: unitPurchasePrice, supplierId: supplierId || null }
             });
 
         await tx.stockMovement.create({
@@ -194,15 +228,16 @@ async function receiveStock(medicineId, { batchNumber, expiryDate, quantity, pur
                 itemType: 'MEDICINE_BATCH',
                 medicineBatchId: batch.id,
                 type: 'PURCHASE_IN',
-                quantityChange: quantity,
+                quantityChange: totalUnits,
                 balanceAfter: batch.quantity,
                 referenceType: 'MedicineBatch',
                 referenceId: batch.id,
+                reason: bundles != null ? `${bundles} × ${pack} units/bundle` : null,
                 createdById: user.id
             }
         });
 
-        return batch;
+        return { ...batch, receivedUnits: totalUnits };
     }, TX_OPTIONS);
 }
 
@@ -252,10 +287,10 @@ async function adjustStock(medicineId, { batchId, quantityChange, reason }, user
 // ---- Prescriptions -----------------------------------------------------
 
 const prescriptionInclude = {
-    patient: { select: { id: true, uhid: true, firstName: true, lastName: true } },
+    patient: { select: { id: true, uhid: true, firstName: true, lastName: true, gender: true, dateOfBirth: true, phone: true, allergies: true } },
     items: {
         include: {
-            medicine: { select: { id: true, name: true, strength: true, form: true, sellingPrice: true } },
+            medicine: { select: { id: true, name: true, strength: true, form: true, sellingPrice: true, packSize: true, packUnit: true } },
             saleItems: { select: { quantity: true } }
         }
     }
@@ -264,6 +299,7 @@ const prescriptionInclude = {
 function presentPrescription(row) {
     return {
         id: row.id,
+        appointmentId: row.appointmentId || null,
         prescriptionNumber: row.prescriptionNumber,
         status: row.status,
         diagnosis: row.diagnosis,

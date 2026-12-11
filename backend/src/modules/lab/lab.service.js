@@ -1,9 +1,14 @@
 const prisma = require('../../config/database');
+const billingService = require('../billing/billing.service');
 const { HttpError } = require('../../utils/http-error');
 const { newNumber } = require('../../utils/numbers');
+const { toCents, fromCents } = require('../../utils/parse');
 const { patientScopeFilter } = require('../../utils/scope');
+const { dayRangeInTimeZone } = require('../../utils/time');
 
 const TX_OPTIONS = { timeout: 20000, maxWait: 10000 };
+const REPORT_DELAY_MINUTES = 30;
+const REPORT_DELAY_MS = REPORT_DELAY_MINUTES * 60 * 1000;
 
 const orderInclude = {
     patient: { select: { id: true, uhid: true, firstName: true, lastName: true, gender: true, dateOfBirth: true } },
@@ -11,30 +16,74 @@ const orderInclude = {
     items: {
         include: {
             test: { select: { id: true, code: true, name: true, unit: true, referenceRange: true, sampleType: true } },
-            result: true
+            result: true,
+            invoiceLines: {
+                where: { invoice: { status: { not: 'CANCELLED' } } },
+                include: { invoice: { select: { id: true, invoiceNumber: true, status: true, total: true, amountPaid: true, issuedAt: true } } },
+                take: 1
+            }
         }
     },
-    samples: true
+    samples: { orderBy: { collectedAt: 'asc' } }
 };
 
-function presentOrder(order) {
-    return {
-        id: order.id,
-        orderNumber: order.orderNumber,
-        status: order.status,
-        priority: order.priority,
-        orderedAt: order.orderedAt,
-        completedAt: order.completedAt,
-        patient: order.patient,
-        orderedBy: order.orderedBy
-            ? `Dr. ${order.orderedBy.employee.firstName} ${order.orderedBy.employee.lastName}`
-            : null,
-        samples: order.samples,
-        items: order.items.map(item => ({
+async function syncElapsedLabStatuses() {
+    if (
+        typeof prisma.labOrder?.findMany !== 'function' ||
+        typeof prisma.labOrder?.update !== 'function' ||
+        typeof prisma.labOrderItem?.updateMany !== 'function'
+    ) {
+        return;
+    }
+
+    const cutoff = new Date(Date.now() - REPORT_DELAY_MS);
+    const dueOrders = await prisma.labOrder.findMany({
+        where: {
+            status: { in: ['SAMPLE_COLLECTED', 'IN_PROCESSING'] },
+            samples: { some: { collectedAt: { lte: cutoff } } }
+        },
+        select: {
+            id: true,
+            samples: { select: { collectedAt: true }, orderBy: { collectedAt: 'asc' }, take: 1 }
+        },
+        take: 100
+    }).catch(() => []);
+
+    for (const row of dueOrders) {
+        const collectedAt = row.samples?.[0]?.collectedAt;
+        if (!collectedAt) continue;
+
+        const readyAt = new Date(new Date(collectedAt).getTime() + REPORT_DELAY_MS);
+        await prisma.$transaction(async tx => {
+            await tx.labOrderItem.updateMany({
+                where: { orderId: row.id, status: { in: ['SAMPLE_COLLECTED', 'IN_PROCESSING'] } },
+                data: { status: 'COMPLETED' }
+            });
+            await tx.labOrder.update({
+                where: { id: row.id },
+                data: { status: 'COMPLETED', completedAt: readyAt }
+            });
+        }, TX_OPTIONS).catch(() => {});
+    }
+}
+
+function canViewLabBilling(user) {
+    if (!Array.isArray(user?.permissions)) return true;
+
+    return user.permissions.some(item => ['lab:process', 'billing:read', 'billing:create'].includes(item.key));
+}
+
+function presentOrder(order, { includeBilling = true } = {}) {
+    const items = order.items.map(item => {
+        const invoice = includeBilling ? (item.invoiceLines?.[0]?.invoice || null) : null;
+
+        return {
             id: item.id,
             status: item.status,
-            price: item.price,
+            price: includeBilling ? item.price : null,
             test: item.test,
+            invoiced: includeBilling ? Boolean(invoice) : false,
+            invoice,
             result: item.result
                 ? {
                     value: item.result.value,
@@ -47,7 +96,77 @@ function presentOrder(order) {
                     verifiedAt: item.result.verifiedAt
                 }
                 : null
-        }))
+        };
+    });
+
+    const billableItems = includeBilling
+        ? items.filter(item => item.status !== 'CANCELLED' && !item.invoiced && Number(item.price) > 0)
+        : [];
+    const invoicedList = includeBilling ? items.map(item => item.invoice).filter(Boolean) : [];
+    const primaryInvoice = invoicedList.length > 0 ? invoicedList[0] : null;
+    const totalAmountCents = includeBilling
+        ? items.filter(item => item.status !== 'CANCELLED').reduce((sum, item) => sum + toCents(item.price), 0)
+        : 0;
+    const unbilledAmountCents = includeBilling
+        ? billableItems.reduce((sum, item) => sum + toCents(item.price), 0)
+        : 0;
+
+    const activeItems = items.filter(item => item.status !== 'CANCELLED');
+    const sampleCollectedAt = order.samples?.[0]?.collectedAt || null;
+    const hasSample = Boolean(sampleCollectedAt) || ['SAMPLE_COLLECTED', 'IN_PROCESSING', 'COMPLETED'].includes(order.status);
+    const sampleStatus = order.status === 'CANCELLED'
+        ? 'CANCELLED'
+        : hasSample
+            ? 'COLLECTED'
+            : 'PENDING';
+
+    const reportReadyAt = sampleCollectedAt
+        ? new Date(new Date(sampleCollectedAt).getTime() + REPORT_DELAY_MS)
+        : null;
+    const now = Date.now();
+    const remainingMinutes = reportReadyAt && now < reportReadyAt.getTime()
+        ? Math.max(1, Math.ceil((reportReadyAt.getTime() - now) / 60000))
+        : 0;
+
+    const allVerified = activeItems.length > 0 && activeItems.every(item => item.result?.verified);
+    const anyResult = activeItems.some(item => item.result);
+
+    let reportStatus = 'AWAITING_SAMPLE';
+    if (order.status === 'CANCELLED') {
+        reportStatus = 'CANCELLED';
+    } else if (allVerified) {
+        reportStatus = 'VERIFIED';
+    } else if (anyResult) {
+        reportStatus = 'AVAILABLE';
+    } else if (order.status === 'COMPLETED' || (reportReadyAt && now >= reportReadyAt.getTime())) {
+        reportStatus = 'READY';
+    } else if (hasSample) {
+        reportStatus = 'PENDING_TIMER';
+    }
+
+    return {
+        id: order.id,
+        orderNumber: order.orderNumber,
+        status: order.status,
+        priority: order.priority,
+        orderedAt: order.orderedAt,
+        completedAt: order.completedAt,
+        patient: order.patient,
+        orderedBy: order.orderedBy
+            ? `Dr. ${order.orderedBy.employee.firstName} ${order.orderedBy.employee.lastName}`
+            : null,
+        samples: order.samples,
+        sampleStatus,
+        sampleCollectedAt,
+        reportReadyAt,
+        remainingMinutes,
+        reportReadyDelayMinutes: REPORT_DELAY_MINUTES,
+        reportStatus,
+        totalAmount: includeBilling ? fromCents(totalAmountCents) : null,
+        unbilledCount: includeBilling ? billableItems.length : 0,
+        unbilledAmount: includeBilling ? fromCents(unbilledAmountCents) : null,
+        invoice: includeBilling ? primaryInvoice : null,
+        items
     };
 }
 
@@ -102,7 +221,9 @@ async function updateTest(id, data) {
 // ---- Orders --------------------------------------------------------------
 
 async function listOrders({ status, priority, patientId, page, limit }, user, scope) {
+    await syncElapsedLabStatuses();
     const where = { ...scopeWhere(user, scope) };
+    const includeBilling = canViewLabBilling(user);
 
     if (status) where.status = status;
     if (priority) where.priority = priority;
@@ -119,10 +240,12 @@ async function listOrders({ status, priority, patientId, page, limit }, user, sc
         })
     ]);
 
-    return { data: rows.map(presentOrder), total };
+    return { data: rows.map(row => presentOrder(row, { includeBilling })), total };
 }
 
 async function getOrder(id, user, scope) {
+    await syncElapsedLabStatuses();
+    const includeBilling = canViewLabBilling(user);
     const order = await prisma.labOrder.findFirst({
         where: { id, ...scopeWhere(user, scope) },
         include: orderInclude
@@ -131,11 +254,12 @@ async function getOrder(id, user, scope) {
     // Out-of-scope orders look the same as missing ones.
     if (!order) throw new HttpError(404, 'Lab order not found.');
 
-    return presentOrder(order);
+    return presentOrder(order, { includeBilling });
 }
 
 // options (seed scripts only): orderNumber, orderedAt.
 async function createOrder(user, scope, { patientId, priority, testIds, appointmentId }, options = {}) {
+    const includeBilling = canViewLabBilling(user);
     const patient = await prisma.patient.findFirst({
         where: { id: patientId, ...(scope === 'ALL' ? {} : patientScopeFilter(user, scope)) },
         select: { id: true }
@@ -169,7 +293,7 @@ async function createOrder(user, scope, { patientId, priority, testIds, appointm
         include: orderInclude
     });
 
-    return presentOrder(order);
+    return presentOrder(order, { includeBilling });
 }
 
 async function collectSample(id, { sampleType }, user) {
@@ -281,19 +405,136 @@ async function cancelOrder(id) {
     }, TX_OPTIONS);
 }
 
+async function generateOrderInvoice(id, user, scope, { itemId, discount = 0, tax = 0 } = {}) {
+    const order = await prisma.labOrder.findFirst({
+        where: { id, ...scopeWhere(user, scope) },
+        include: {
+            items: {
+                include: {
+                    test: { select: { name: true } },
+                    invoiceLines: {
+                        where: { invoice: { status: { not: 'CANCELLED' } } },
+                        select: { invoiceId: true }
+                    }
+                }
+            }
+        }
+    });
+
+    if (!order) throw new HttpError(404, 'Lab order not found.');
+    if (order.status === 'CANCELLED') throw new HttpError(409, 'A cancelled lab order cannot be invoiced.');
+
+    let targets = order.items.filter(item => item.status !== 'CANCELLED').map(item => ({ ...item, orderNumber: order.orderNumber }));
+
+    if (itemId) {
+        const one = targets.find(item => item.id === itemId);
+        if (!one) throw new HttpError(404, 'Test item not found in this lab order.');
+        targets = [one];
+    } else if (typeof prisma.labOrderItem?.findMany === 'function') {
+        const patientUnbilled = await prisma.labOrderItem.findMany({
+            where: {
+                order: { patientId: order.patientId, status: { not: 'CANCELLED' } },
+                status: { not: 'CANCELLED' },
+                invoiceLines: { none: { invoice: { status: { not: 'CANCELLED' } } } }
+            },
+            include: {
+                test: { select: { name: true } },
+                order: { select: { orderNumber: true } },
+                invoiceLines: {
+                    where: { invoice: { status: { not: 'CANCELLED' } } },
+                    select: { invoiceId: true }
+                }
+            }
+        }).catch(() => null);
+
+        if (Array.isArray(patientUnbilled) && patientUnbilled.length > 0) {
+            const seen = new Set();
+            const merged = [];
+
+            for (const row of [...targets, ...patientUnbilled.map(row => ({ ...row, orderNumber: row.order?.orderNumber || order.orderNumber }))]) {
+                if (seen.has(row.id)) continue;
+                seen.add(row.id);
+                merged.push(row);
+            }
+
+            targets = merged;
+        }
+    }
+
+    const unbilled = targets.filter(item => item.invoiceLines.length === 0 && toCents(item.price) > 0);
+
+    if (unbilled.length === 0) {
+        const existingId = targets.find(item => item.invoiceLines.length > 0)?.invoiceLines[0]?.invoiceId;
+        if (existingId) {
+            throw new HttpError(409, 'An invoice has already been generated for the selected test(s).');
+        }
+        throw new HttpError(400, 'Selected lab tests have zero chargeable amount.');
+    }
+
+    return billingService.createInvoice(user, {
+        patientId: order.patientId,
+        appointmentId: order.appointmentId || null,
+        discount,
+        tax,
+        lines: unbilled.map(item => ({
+            category: 'LABORATORY',
+            description: `${item.test.name} (${item.orderNumber || order.orderNumber})`,
+            quantity: 1,
+            unitPrice: item.price,
+            labOrderItemId: item.id
+        }))
+    });
+}
+
+async function getLabInvoice(invoiceId, user, scope) {
+    const invoice = await billingService.getInvoice(invoiceId);
+    const hasLabLine = invoice.lines.some(line => line.category === 'LABORATORY');
+
+    if (!hasLabLine) {
+        throw new HttpError(404, 'Laboratory invoice not found.');
+    }
+
+    if (scope !== 'ALL') {
+        const allowed = await prisma.patient.findFirst({
+            where: { id: invoice.patientId, ...patientScopeFilter(user, scope) },
+            select: { id: true }
+        });
+
+        if (!allowed) throw new HttpError(404, 'Laboratory invoice not found.');
+    }
+
+    return invoice;
+}
+
 async function summary(user, scope) {
+    await syncElapsedLabStatuses();
     const where = scopeWhere(user, scope);
-    const [rows, totalTests, verifiedReports] = await Promise.all([
+    const showBilling = canViewLabBilling(user);
+    const { start, end } = dayRangeInTimeZone();
+    const labInvoiceWhere = {
+        category: 'LABORATORY',
+        invoice: { status: { not: 'CANCELLED' }, issuedAt: { gte: start, lt: end } },
+        ...(scope === 'ALL' ? {} : { invoice: { status: { not: 'CANCELLED' }, issuedAt: { gte: start, lt: end }, patient: patientScopeFilter(user, scope) } })
+    };
+
+    const [rows, totalTests, verifiedReports, todayLines] = await Promise.all([
         prisma.labOrder.groupBy({ by: ['status'], where, _count: { _all: true } }),
         prisma.labTest.count({ where: { isActive: true } }),
-        prisma.labResult.count({ where: { verifiedAt: { not: null }, orderItem: { order: where } } })
+        prisma.labResult.count({ where: { verifiedAt: { not: null }, orderItem: { order: where } } }),
+        showBilling
+            ? prisma.invoiceLine.findMany({ where: labInvoiceWhere, select: { amount: true, invoiceId: true } })
+            : Promise.resolve([])
     ]);
     const counts = Object.fromEntries(rows.map(row => [row.status, row._count._all]));
+    const revenueTodayCents = showBilling ? todayLines.reduce((sum, line) => sum + toCents(line.amount), 0) : 0;
+    const invoicedTodayCount = showBilling ? todayLines.length : 0;
 
     return {
         totalTests,
         pendingOrders: (counts.ORDERED || 0) + (counts.SAMPLE_COLLECTED || 0) + (counts.IN_PROCESSING || 0),
         verifiedReports,
+        revenueToday: showBilling ? fromCents(revenueTodayCents) : null,
+        invoicedTodayCount,
         ordered: counts.ORDERED || 0,
         sampleCollected: counts.SAMPLE_COLLECTED || 0,
         inProcessing: counts.IN_PROCESSING || 0,
@@ -315,5 +556,8 @@ module.exports = {
     enterResult,
     verifyResult,
     cancelOrder,
+    generateOrderInvoice,
+    getLabInvoice,
+    syncElapsedLabStatuses,
     summary
 };

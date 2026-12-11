@@ -409,9 +409,9 @@
       "description": "Resolve a critical-patient flag"
     },
     {
-      "key": "sms:retry",
+      "key": "whatsapp:retry",
       "module": "critical",
-      "description": "Send the SMS alert for a critical patient again"
+      "description": "Send the WhatsApp alert for a critical patient again"
     }
   ],
   "matrix": {
@@ -495,7 +495,7 @@
       "critical:read": "ALL",
       "critical:mark": "ALL",
       "critical:resolve": "ALL",
-      "sms:retry": "ALL"
+      "whatsapp:retry": "ALL"
     },
     "HOSPITAL_ADMIN": {
       "patients:read": "ALL",
@@ -565,7 +565,7 @@
       "critical:read": "ALL",
       "critical:mark": "ALL",
       "critical:resolve": "ALL",
-      "sms:retry": "ALL"
+      "whatsapp:retry": "ALL"
     },
     "DOCTOR": {
       "patients:read": "ASSIGNED",

@@ -61,7 +61,7 @@ async function start() {
     });
 
     stopWatching = watchConnectionSettings(prisma);
-    require('./modules/sms/sms.service').startWorker();
+    require('./modules/whatsapp/whatsapp.service').startWorker();
 }
 
 start().catch(error => {

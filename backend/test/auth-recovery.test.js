@@ -151,7 +151,7 @@ const waitFor = async (predicate, ms = 1500) => {
 };
 
 const tokenFromMail = message => (message.text.match(/token=([A-Za-z0-9_-]+)/) || [])[1];
-const GOOD = { fullName: 'Asha Rao', email: 'Asha.Rao@Example.com', password: 'a-long-password-1', confirmPassword: 'a-long-password-1' };
+const GOOD = { fullName: 'Asha Rao', email: 'Asha.Rao@Gmail.com', password: 'a-long-password-1', confirmPassword: 'a-long-password-1' };
 
 // ---- Registration -------------------------------------------------------------------------
 
@@ -169,7 +169,7 @@ test('registration: creates a restricted account with a hashed password and a no
 
         const user = world.users[0];
 
-        assert.equal(user.email, 'asha.rao@example.com');
+        assert.equal(user.email, 'asha.rao@gmail.com');
         assert.equal(user.displayName, 'Asha Rao');
         assert.equal(world.roles.find(role => role.id === user.roleId).key, 'PATIENT');
         assert.equal(world.rolePerms.length, 0, 'the public role holds no permissions');
@@ -183,11 +183,11 @@ test('registration: creates a restricted account with a hashed password and a no
 
 test('registration: duplicates (any letter case) and invalid data are refused without creating anything', async () => {
     const restore = withEnv({ ...PUBLIC_ENV, ...NO_MAIL_ENV });
-    const world = makeWorld([{ role: 'DOCTOR', email: 'doc@example.com' }]);
+    const world = makeWorld([{ role: 'DOCTOR', email: 'doc@gmail.com' }]);
     const { server, post } = await boot(world);
 
     try {
-        assert.equal((await post('/auth/register', { ...GOOD, email: 'DOC@Example.com' })).status, 409);
+        assert.equal((await post('/auth/register', { ...GOOD, email: 'DOC@Gmail.com' })).status, 409);
         assert.equal((await post('/auth/register', GOOD)).status, 201);
         const again = await post('/auth/register', GOOD);
 
@@ -195,17 +195,37 @@ test('registration: duplicates (any letter case) and invalid data are refused wi
         assert.equal((await again.json()).code, 'EMAIL_EXISTS');
 
         const bad = [
-            { ...GOOD, email: 'new1@example.com', password: 'short', confirmPassword: 'short' },
-            { ...GOOD, email: 'new2@example.com', confirmPassword: 'different-password-9' },
+            { ...GOOD, email: 'new1@gmail.com', password: 'short', confirmPassword: 'short' },
+            { ...GOOD, email: 'new2@gmail.com', confirmPassword: 'different-password-9' },
             { ...GOOD, email: 'not-an-email' },
-            { ...GOOD, email: 'new3@example.com', fullName: '<script>alert(1)</script>' },
-            { ...GOOD, email: 'new4@example.com', fullName: '' },
-            { ...GOOD, email: 'new5@example.com', password: 'x'.repeat(80), confirmPassword: 'x'.repeat(80) }
+            { ...GOOD, email: 'new3@gmail.com', fullName: '<script>alert(1)</script>' },
+            { ...GOOD, email: 'new4@gmail.com', fullName: '' },
+            { ...GOOD, email: 'new5@gmail.com', password: 'x'.repeat(80), confirmPassword: 'x'.repeat(80) }
         ];
 
         for (const body of bad) assert.equal((await post('/auth/register', body)).status, 400, JSON.stringify(body).slice(0, 60));
 
         assert.equal(world.users.length, 2, 'only the existing doctor and the one valid registration');
+    } finally { await server.close(); restore(); }
+});
+
+test('registration: enforces letters-only fullName and @gmail.com email domain', async () => {
+    const restore = withEnv({ ...PUBLIC_ENV, ...NO_MAIL_ENV });
+    const world = makeWorld();
+    const { server, post } = await boot(world);
+
+    try {
+        for (const bad of [
+            { ...GOOD, email: 'shrikar@shrikar.me' },
+            { ...GOOD, email: 'shrikar@shrikar.com' },
+            { ...GOOD, email: 'shrikar@example.com' },
+            { ...GOOD, email: 'asha@gmail.com', fullName: 'Asha123' },
+            { ...GOOD, email: 'asha2@gmail.com', fullName: 'Asha_Rao' }
+        ]) {
+            assert.equal((await post('/auth/register', bad)).status, 400, JSON.stringify(bad));
+        }
+
+        assert.equal(world.users.length, 0);
     } finally { await server.close(); restore(); }
 });
 
@@ -265,7 +285,7 @@ test('a self-registered user can sign in but has no access to hospital data', as
     try {
         await post('/auth/register', GOOD);
 
-        const login = await post('/auth/login', { email: 'asha.rao@example.com', password: GOOD.password });
+        const login = await post('/auth/login', { email: 'asha.rao@gmail.com', password: GOOD.password });
         const session = await login.json();
 
         assert.equal(login.status, 200);

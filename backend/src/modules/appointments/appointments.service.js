@@ -168,7 +168,7 @@ async function checkDoctorConflict(
     }
 }
 
-async function createAppointment(data, userId) {
+async function createAppointmentInTx(tx, data, userId, { skipPatientCheck = false } = {}) {
     const start = new Date(data.scheduledStart);
     const end = new Date(data.scheduledEnd);
 
@@ -176,52 +176,61 @@ async function createAppointment(data, userId) {
         throw createError('Appointment must be scheduled in the future.');
     }
 
-    return mapSlotConflict(() => prisma.$transaction(async tx => {
-        await lockDoctor(tx, data.doctorId);
+    await lockDoctor(tx, data.doctorId);
 
+    if (!skipPatientCheck) {
         await validatePatient(tx, data.patientId);
-        await validateDoctor(tx, data.doctorId);
-        await validateDepartment(tx, data.departmentId);
+    }
 
-        await checkDoctorConflict(
-            tx,
-            data.doctorId,
-            start,
-            end
-        );
+    await validateDoctor(tx, data.doctorId);
+    await validateDepartment(tx, data.departmentId);
 
-        const appointmentNumber = await generateAppointmentNumber(
-            tx,
-            start
-        );
+    await checkDoctorConflict(
+        tx,
+        data.doctorId,
+        start,
+        end
+    );
 
-        const appointment = await tx.appointment.create({
-            data: {
-                appointmentNumber,
-                patientId: data.patientId,
-                doctorId: data.doctorId,
-                departmentId: data.departmentId || null,
-                type: data.type || 'CONSULTATION',
-                status: 'SCHEDULED',
-                scheduledStart: start,
-                scheduledEnd: end,
-                reason: data.reason || null,
-                notes: data.notes || null,
-                createdById: userId,
-                statusHistory: {
-                    create: {
-                        fromStatus: null,
-                        toStatus: 'SCHEDULED',
-                        reason: 'Appointment booked',
-                        changedById: userId
-                    }
+    const appointmentNumber = await generateAppointmentNumber(
+        tx,
+        start
+    );
+
+    return tx.appointment.create({
+        data: {
+            appointmentNumber,
+            patientId: data.patientId,
+            doctorId: data.doctorId,
+            departmentId: data.departmentId || null,
+            type: data.type || 'CONSULTATION',
+            status: 'SCHEDULED',
+            scheduledStart: start,
+            scheduledEnd: end,
+            reason: data.reason || null,
+            notes: data.notes || null,
+            createdById: userId,
+            statusHistory: {
+                create: {
+                    fromStatus: null,
+                    toStatus: 'SCHEDULED',
+                    reason: 'Appointment booked',
+                    changedById: userId
                 }
-            },
-            include: appointmentInclude
-        });
+            }
+        },
+        include: appointmentInclude
+    });
+}
 
-        return appointment;
-    }));
+async function createAppointment(data, userId) {
+    const start = new Date(data.scheduledStart);
+
+    if (start <= new Date()) {
+        throw createError('Appointment must be scheduled in the future.');
+    }
+
+    return mapSlotConflict(() => prisma.$transaction(tx => createAppointmentInTx(tx, data, userId)));
 }
 
 async function getAppointments({
@@ -308,6 +317,46 @@ async function getAppointmentById(id) {
     }
 
     return appointment;
+}
+
+async function getAppointmentPrescriptionSheet(id) {
+    const appointment = await getAppointmentById(id);
+
+    const [prescription, vitals] = await Promise.all([
+        prisma.prescription?.findFirst
+            ? prisma.prescription.findFirst({
+                where: { appointmentId: id, status: { not: 'CANCELLED' } },
+                include: {
+                    items: {
+                        include: {
+                            medicine: { select: { id: true, name: true, strength: true, form: true } }
+                        }
+                    }
+                },
+                orderBy: { issuedAt: 'desc' }
+            }).catch(() => null)
+            : Promise.resolve(null),
+        prisma.vitalSign?.findFirst
+            ? prisma.vitalSign.findFirst({
+                where: { patientId: appointment.patientId },
+                orderBy: [{ recordedAt: 'desc' }, { id: 'desc' }]
+            }).catch(() => null)
+            : Promise.resolve(null)
+    ]);
+
+    return {
+        appointment,
+        prescription,
+        vitals: vitals ? {
+            recordedAt: vitals.recordedAt,
+            systolic: vitals.systolic,
+            diastolic: vitals.diastolic,
+            pulse: vitals.pulse,
+            temperatureC: vitals.temperatureC === null || vitals.temperatureC === undefined ? null : Number(vitals.temperatureC),
+            spo2: vitals.spo2,
+            respiratoryRate: vitals.respiratoryRate
+        } : null
+    };
 }
 
 async function updateAppointment(id, data, userId) {
@@ -608,8 +657,11 @@ async function getAvailableDoctors() {
 module.exports = {
     getAppointmentRef,
     createAppointment,
+    createAppointmentInTx,
+    mapSlotConflict,
     getAppointments,
     getAppointmentById,
+    getAppointmentPrescriptionSheet,
     updateAppointment,
     cancelAppointment,
     rescheduleAppointment,

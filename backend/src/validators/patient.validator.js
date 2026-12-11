@@ -1,4 +1,12 @@
 const { z } = require('zod');
+const {
+    NAME_PATTERN,
+    PHONE_10_PATTERN,
+    GMAIL_PATTERN,
+    NAME_MESSAGE,
+    PHONE_10_MESSAGE,
+    GMAIL_MESSAGE
+} = require('../utils/validation-rules');
 
 const optionalText = (maxLength) =>
     z.string()
@@ -7,11 +15,19 @@ const optionalText = (maxLength) =>
         .optional()
         .or(z.literal(''));
 
-const PHONE_PATTERN = /^\+?[0-9][0-9\s\-()]{5,19}$/;
+const optionalName = (maxLength) =>
+    z.union([
+        z.string()
+            .trim()
+            .min(1)
+            .max(maxLength)
+            .regex(NAME_PATTERN, NAME_MESSAGE),
+        z.literal('')
+    ]).optional();
 
 const optionalPhone = z.string()
     .trim()
-    .regex(PHONE_PATTERN, 'Enter a valid phone number')
+    .regex(PHONE_10_PATTERN, PHONE_10_MESSAGE)
     .optional()
     .or(z.literal(''));
 
@@ -36,12 +52,14 @@ const patientCreateSchema = z.object({
     firstName: z.string()
         .trim()
         .min(1, 'First name is required')
-        .max(80),
+        .max(80)
+        .regex(NAME_PATTERN, NAME_MESSAGE),
 
     lastName: z.string()
         .trim()
         .min(1, 'Last name is required')
-        .max(80),
+        .max(80)
+        .regex(NAME_PATTERN, NAME_MESSAGE),
 
     dateOfBirth: dateOfBirthSchema,
 
@@ -63,17 +81,30 @@ const patientCreateSchema = z.object({
             .trim()
             .email()
             .max(254)
+            .regex(GMAIL_PATTERN, GMAIL_MESSAGE)
             .transform(value => value.toLowerCase()),
         z.literal('')
     ]).optional(),
 
     address: optionalText(500),
-    emergencyContactName: optionalText(120),
+    emergencyContactName: optionalName(120),
     emergencyContactPhone: optionalPhone,
-    allergies: optionalText(2000)
+    allergies: optionalText(2000),
+    appointment: z.object({
+        doctorId: z.string().uuid(),
+        departmentId: z.string().uuid().optional(),
+        type: z.enum(['CONSULTATION', 'FOLLOW_UP', 'PROCEDURE', 'TELECONSULTATION']).default('CONSULTATION'),
+        scheduledStart: z.string().datetime(),
+        scheduledEnd: z.string().datetime(),
+        reason: z.string().trim().max(500).optional()
+    }).refine(
+        item => new Date(item.scheduledEnd) > new Date(item.scheduledStart),
+        { message: 'Appointment end time must be after start time', path: ['scheduledEnd'] }
+    ).optional()
 });
 
 const patientUpdateSchema = patientCreateSchema
+    .omit({ appointment: true })
     .partial()
     .refine(
         data => Object.keys(data).length > 0,

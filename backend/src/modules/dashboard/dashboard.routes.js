@@ -1,4 +1,5 @@
 const express = require('express');
+const { z } = require('zod');
 const router = express.Router();
 
 const prisma = require('../../config/database');
@@ -6,6 +7,9 @@ const { authenticate } = require('../../middleware/auth.middleware');
 const { requirePasswordChangeCompleted } = require('../../middleware/password-change.middleware');
 const { dayRangeInTimeZone } = require('../../utils/time');
 const { patientScopeFilter } = require('../../utils/scope');
+const { parse } = require('../../utils/parse');
+const { recordAudit } = require('../../utils/audit');
+const nurseSchedule = require('../staff/nurseSchedule.service');
 
 function scopeOf(user, key) {
     const entry = user.permissions.find(item => item.key === key);
@@ -13,13 +17,76 @@ function scopeOf(user, key) {
     return entry ? entry.scope : null;
 }
 
-// Hospital name, address and phone for the header of printed records. Not secret;
-// any signed-in user may read it.
+const DEFAULT_HOSPITAL = {
+    name: 'Shri Krishna Hospital',
+    legalName: 'KPME/BGK/2026/00123',
+    address: 'Near Bus Stand, Main Road, Jamakhandi, Dist. Bagalkot, Karnataka - 587301',
+    phone: '+91 98765 43210',
+    email: 'billing@shrikrishnahospital.in',
+    taxNumber: '29AABCS1234F1Z5'
+};
+
+// Hospital name, registration, GSTIN, address, phone and email for the header of printed records.
 router.get('/hospital', authenticate, requirePasswordChangeCompleted, async (req, res, next) => {
     try {
-        const settings = await prisma.hospitalSettings.findFirst({ select: { name: true, address: true, phone: true } }).catch(() => null);
+        const settings = await prisma.hospitalSettings.findFirst({
+            select: { name: true, legalName: true, address: true, phone: true, email: true, taxNumber: true }
+        }).catch(() => null);
 
-        res.json({ success: true, data: settings || { name: 'Medicare Hospital', address: null, phone: null } });
+        res.json({ success: true, data: settings || DEFAULT_HOSPITAL });
+    } catch (error) {
+        next(error);
+    }
+});
+
+router.get('/printed', authenticate, requirePasswordChangeCompleted, async (req, res, next) => {
+    try {
+        const keys = String(req.query.keys || '')
+            .split(',')
+            .map(item => item.trim())
+            .filter(Boolean)
+            .slice(0, 100);
+
+        const rows = prisma.auditLog?.findMany
+            ? await prisma.auditLog.findMany({
+                where: {
+                    action: 'DOCUMENT_PRINTED',
+                    entityType: 'PrintedRecord',
+                    ...(keys.length ? { entityId: { in: keys } } : {})
+                },
+                select: { entityId: true, createdAt: true },
+                orderBy: { createdAt: 'desc' },
+                take: 500
+            }).catch(() => [])
+            : [];
+
+        const printed = {};
+        for (const row of rows) {
+            if (row.entityId && !printed[row.entityId]) printed[row.entityId] = row.createdAt;
+        }
+
+        res.json({ success: true, data: { printed } });
+    } catch (error) {
+        next(error);
+    }
+});
+
+router.post('/printed', authenticate, requirePasswordChangeCompleted, async (req, res, next) => {
+    try {
+        const { docKey, label } = parse(z.object({
+            docKey: z.string().trim().min(1).max(120),
+            label: z.string().trim().max(200).optional()
+        }), req.body);
+
+        await recordAudit({
+            req,
+            action: 'DOCUMENT_PRINTED',
+            entityType: 'PrintedRecord',
+            entityId: docKey,
+            summary: label || `Printed ${docKey}`
+        });
+
+        res.json({ success: true, data: { docKey, printedAt: new Date() } });
     } catch (error) {
         next(error);
     }
@@ -144,5 +211,39 @@ router.get(
         }
     }
 );
+
+// Nurse duty chart for the dashboard (today by default, or a selected YYYY-MM-DD date).
+// Accessible to staff roles with shift, nurse, or staff read permissions (never to restricted PATIENT accounts).
+const dutyDate = z.string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD')
+    .refine(value => !Number.isNaN(Date.parse(`${value}T00:00:00Z`)), 'Invalid date');
+
+router.get('/nurse-duty', authenticate, requirePasswordChangeCompleted, async (req, res, next) => {
+    try {
+        const allowed = ['SUPER_ADMIN', 'HOSPITAL_ADMIN'].includes(req.user.role) ||
+            req.user.permissions.some(item => ['hr:shifts_read', 'staff:read', 'nurses:read'].includes(item.key));
+
+        if (!allowed) {
+            return res.status(403).json({
+                success: false,
+                message: 'You do not have permission to view the nurse duty chart.'
+            });
+        }
+
+        const query = parse(z.object({
+            date: dutyDate.optional(),
+            wardId: z.string().uuid().optional()
+        }).strict(), req.query);
+
+        const data = await nurseSchedule.getDashboardDutyChart({
+            dateText: query.date,
+            wardId: query.wardId
+        });
+
+        res.json({ success: true, data });
+    } catch (error) {
+        next(error);
+    }
+});
 
 module.exports = router;

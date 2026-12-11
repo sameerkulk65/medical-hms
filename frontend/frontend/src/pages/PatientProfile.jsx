@@ -5,6 +5,7 @@ import { useAsync, formatDate, formatDateTime, fullName, titleCase } from '../ho
 import { Badge, EmptyState, ErrorBanner, PageHeader, Panel, Spinner, Tabs, useFeedback } from '../components/ui';
 import { PatientFormModal, bloodLabel } from './Patients';
 import { PrescriptionSheet, RegistrationSheet } from '../components/RecordSheets';
+import { usePrintedDocs } from '../utils/printedDocs';
 import ClinicalPanel from '../components/ClinicalPanel';
 import { AppointmentFormModal, AppointmentTable } from './Appointments';
 import { LabOrderModal, LabOrderDetail, LabOrdersTable } from './Laboratory';
@@ -36,6 +37,31 @@ function TabData({ loader, deps, empty, children }) {
   return children(state.data, state.reload);
 }
 
+function PatientPrescriptionTable({ rows, onPrint }) {
+  const { isPrinted } = usePrintedDocs(rows.map(item => `prescription:${item.id}`));
+
+  return (
+    <div className="hms-table-wrap">
+      <table className="hms-table">
+        <thead><tr><th>Number</th><th>Issued</th><th>Doctor</th><th>Medicines</th><th>Status</th><th /></tr></thead>
+        <tbody>
+          {rows.map(item => (
+            <tr key={item.id}>
+              <td>{item.prescriptionNumber}</td><td>{formatDateTime(item.issuedAt)}</td><td>{item.doctorName}</td>
+              <td>{item.items.map(row => `${row.medicine.name} × ${row.quantity}`).join(', ')}</td><td><Badge value={item.status} /></td>
+              <td>
+                <button type="button" className="hms-btn small ghost" onClick={() => onPrint(item)}>
+                  {isPrinted(`prescription:${item.id}`) ? 'Print (Printed)' : 'Print'}
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function PatientProfile({ patientId, navigate }) {
   const { can } = useAuth();
   const { toast, confirm } = useFeedback();
@@ -50,6 +76,7 @@ export default function PatientProfile({ patientId, navigate }) {
 
   const patientState = useAsync(() => api(`/patients/${patientId}`).then(res => res.patient), [patientId]);
   const patient = patientState.data;
+  const { isPrinted } = usePrintedDocs(patient ? [`registration:${patient.id}`] : []);
   const bump = () => { setDialog(null); setVersion(value => value + 1); };
 
   const tabs = [
@@ -98,7 +125,9 @@ export default function PatientProfile({ patientId, navigate }) {
         actions={(
           <>
             <button type="button" className="hms-btn ghost" onClick={() => navigate('patients')}>← Patients</button>
-            <button type="button" className="hms-btn ghost" onClick={() => setPrintRegistration(true)}>Print registration form</button>
+            <button type="button" className="hms-btn ghost" onClick={() => setPrintRegistration(true)}>
+              {isPrinted(`registration:${patient.id}`) ? 'Print registration form (Printed)' : 'Print registration form'}
+            </button>
             {can('appointments:book') && <button type="button" className="hms-btn ghost" onClick={() => setDialog('appointment')}>Book appointment</button>}
             {can('lab:order') && <button type="button" className="hms-btn ghost" onClick={() => setDialog('lab')}>Order lab test</button>}
             {can('prescriptions:write') && <button type="button" className="hms-btn ghost" onClick={() => setDialog('prescription')}>New prescription</button>}
@@ -156,22 +185,7 @@ export default function PatientProfile({ patientId, navigate }) {
       {tab === 'prescriptions' && (
         <Panel title="Prescriptions" flush>
           <TabData loader={() => api('/pharmacy/prescriptions', { params: { patientId, limit: 50 } }).then(res => res.data)} deps={[patientId, version]} empty="No prescriptions for this patient">
-            {rows => (
-              <div className="hms-table-wrap">
-                <table className="hms-table">
-                  <thead><tr><th>Number</th><th>Issued</th><th>Doctor</th><th>Medicines</th><th>Status</th><th /></tr></thead>
-                  <tbody>
-                    {rows.map(item => (
-                      <tr key={item.id}>
-                        <td>{item.prescriptionNumber}</td><td>{formatDateTime(item.issuedAt)}</td><td>{item.doctorName}</td>
-                        <td>{item.items.map(row => `${row.medicine.name} × ${row.quantity}`).join(', ')}</td><td><Badge value={item.status} /></td>
-                        <td><button type="button" className="hms-btn small ghost" onClick={() => setPrintRx(item)}>Print</button></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+            {rows => <PatientPrescriptionTable rows={rows} onPrint={setPrintRx} />}
           </TabData>
         </Panel>
       )}

@@ -122,7 +122,7 @@ const EXPECTED_TRIGGERS = [
     'trg_no_delete_preauthorizations', 'trg_no_delete_verifications', 'trg_no_delete_settlements',
     'trg_audit_no_update', 'trg_audit_no_delete', 'trg_doc_access_no_update', 'trg_doc_access_no_delete',
     'trg_claim_events_no_update', 'trg_claim_events_no_delete', 'trg_preauth_events_no_update', 'trg_preauth_events_no_delete',
-    'trg_no_delete_critical_flags', 'trg_no_delete_sms', 'trg_critical_no_reopen', 'trg_critical_identity',
+    'trg_no_delete_critical_flags', 'trg_no_delete_sms', 'trg_no_delete_whatsapp', 'trg_critical_no_reopen', 'trg_critical_identity',
     'trg_docversion_identity', 'trg_docversion_no_unsupersede'
 ];
 
@@ -136,7 +136,17 @@ const EXPECTED_CHECKS = [
     'ck_rx_item_positive', 'ck_appt_time_order', 'ck_leave_dates', 'ck_schedule_day', 'ck_rating_range', 'ck_resigned_has_departure',
     'ck_departure_after_joining', 'ck_po_item_one_target', 'ck_stock_one_target', 'ck_line_max_one_source', 'ck_doc_size', 'ck_claim_amounts',
     'ck_preauth_amounts', 'ck_settlement_positive', 'ck_policy_amounts', 'ck_policy_dates', 'ck_reset_token_expiry',
-    'ck_critical_resolution', 'ck_sms_attempts', 'ck_doc_version'
+    'ck_critical_resolution', 'ck_sms_attempts', 'ck_whatsapp_attempts', 'ck_doc_version'
+];
+
+const EXPECTED_MIGRATIONS = [
+    '20261130120000_sqlite_baseline',
+    '20261130120100_sqlite_integrity',
+    '20261201132000_critical_flags_sms',
+    '20261201141500_document_versions',
+    '20261210120000_critical_whatsapp',
+    '20261210150000_dynamic_document_categories',
+    '20261211113500_medicine_pack_bundles'
 ];
 
 test('the server start-up check lists exactly the protections this test expects', () => {
@@ -147,16 +157,15 @@ test('the server start-up check lists exactly the protections this test expects'
     assert.deepEqual([...integrity.CHECK_CONSTRAINTS].sort(), [...EXPECTED_CHECKS].sort());
 });
 
-test('migrations: all four apply to an empty database and leave nothing pending', async () => {
-    assert.match(db.deployed, /20261130120000_sqlite_baseline/);
-    assert.match(db.deployed, /20261130120100_sqlite_integrity/);
-    assert.match(db.deployed, /20261201132000_critical_flags_sms/);
-    assert.match(db.deployed, /20261201141500_document_versions/);
+test('migrations: all seven apply to an empty database and leave nothing pending', async () => {
+    for (const migration of EXPECTED_MIGRATIONS) {
+        assert.match(db.deployed, new RegExp(migration));
+    }
     assert.match(db.deployed, /successfully applied/);
 
     const rows = await db.query('SELECT migration_name, finished_at, rolled_back_at FROM _prisma_migrations ORDER BY migration_name');
 
-    assert.deepEqual(rows.map(row => row.migration_name), ['20261130120000_sqlite_baseline', '20261130120100_sqlite_integrity', '20261201132000_critical_flags_sms', '20261201141500_document_versions']);
+    assert.deepEqual(rows.map(row => row.migration_name), EXPECTED_MIGRATIONS);
     assert.ok(rows.every(row => row.finished_at !== null && row.rolled_back_at === null));
 
     const again = runPrisma(['migrate', 'deploy', '--schema', db.schemaPath], db.dir, { DATABASE_URL: db.url });
@@ -175,7 +184,8 @@ test('migrations: they produce exactly the schema in schema.prisma (no drift)', 
 test('inventory: every protection exists, and nothing extra, in the migrated database', async () => {
     const tables = await db.query("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '_prisma_migrations'");
 
-    assert.equal(tables.length, 81);
+    assert.equal(tables.length, 83);
+    assert.ok(tables.some(table => table.name === 'patient_document_categories'));
 
     const triggers = (await db.query("SELECT name FROM sqlite_master WHERE type = 'trigger'")).map(row => row.name).sort();
 
@@ -189,7 +199,7 @@ test('inventory: every protection exists, and nothing extra, in the migrated dat
 
     assert.deepEqual(checks, [...EXPECTED_CHECKS].sort());
 
-    // foreign keys: 186, of which 7 cascade and 179 restrict, all cascading updates (same as PostgreSQL)
+    // foreign keys: 188, of which 7 cascade and 181 restrict, all cascading updates (same as PostgreSQL)
     const rules = {};
     let total = 0;
 
@@ -200,8 +210,8 @@ test('inventory: every protection exists, and nothing extra, in the migrated dat
         }
     }
 
-    assert.equal(total, 186);
-    assert.deepEqual(rules, { 'RESTRICT/CASCADE': 179, 'CASCADE/CASCADE': 7 });
+    assert.equal(total, 188);
+    assert.deepEqual(rules, { 'RESTRICT/CASCADE': 181, 'CASCADE/CASCADE': 7 });
 
     assert.equal((await db.query('PRAGMA integrity_check'))[0].integrity_check, 'ok');
     assert.equal((await db.query('PRAGMA foreign_key_check')).length, 0);
@@ -277,10 +287,11 @@ const CHECK_CASES = [
     ['ck_critical_resolution', 'patient_critical_flags', [{ resolvedAt: null, resolvedById: null }, { resolvedAt: T(0), resolvedById: 'resolver' }],
         [[{ resolvedAt: T(0), resolvedById: null }, 'resolved with nobody recorded as resolving it'], [{ resolvedAt: null, resolvedById: 'resolver' }, 'a resolver without a resolved time']]],
     ['ck_doc_version', 'patient_documents', [{ version: 1 }, { version: 7 }], [[{ version: 0 }, 'version zero'], [{ version: -3 }, 'negative version']]],
-    ['ck_sms_attempts', 'sms_deliveries', [{ attempts: 0 }, { attempts: 20 }], [[{ attempts: -1 }, 'negative attempts'], [{ attempts: 21 }, 'more than twenty attempts']]]
+    ['ck_sms_attempts', 'sms_deliveries', [{ attempts: 0 }, { attempts: 20 }], [[{ attempts: -1 }, 'negative attempts'], [{ attempts: 21 }, 'more than twenty attempts']]],
+    ['ck_whatsapp_attempts', 'whatsapp_deliveries', [{ attempts: 0 }, { attempts: 20 }], [[{ attempts: -1 }, 'negative attempts'], [{ attempts: 21 }, 'more than twenty attempts']]]
 ];
 
-test('check cases cover all 27 constraints', () => {
+test('check cases cover all 28 constraints', () => {
     assert.deepEqual(CHECK_CASES.map(item => item[0]).sort(), [...EXPECTED_CHECKS].sort());
 });
 
@@ -493,13 +504,13 @@ test('index uq_patient_one_open_admission: one open admission per patient (admit
 const PROTECTED_FROM_DELETE = [
     'employees', 'patients', 'user_accounts', 'appointments', 'admissions', 'prescriptions', 'invoices', 'payments', 'employment_history',
     'documents', 'medical_reports', 'patient_documents', 'patient_insurance', 'insurance_claims', 'insurance_preauthorizations',
-    'insurance_verifications', 'insurance_settlements', 'patient_critical_flags', 'sms_deliveries'
+    'insurance_verifications', 'insurance_settlements', 'patient_critical_flags', 'sms_deliveries', 'whatsapp_deliveries'
 ];
 
 const FIXTURE_OVERRIDES = { appointments: { scheduledStart: T(30), scheduledEnd: T(30, 900000) } };
 
-test('delete protection covers all 19 protected tables', () => {
-    assert.equal(PROTECTED_FROM_DELETE.length, 19);
+test('delete protection covers all 20 protected tables', () => {
+    assert.equal(PROTECTED_FROM_DELETE.length, 20);
 });
 
 for (const table of PROTECTED_FROM_DELETE) {

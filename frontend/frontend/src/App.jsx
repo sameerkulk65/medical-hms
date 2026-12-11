@@ -9,7 +9,6 @@ import { ChangePasswordPage, ForgotPasswordPage, LoginPage, RegisterPage, ResetP
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Patients = lazy(() => import('./pages/Patients'));
 const PatientProfile = lazy(() => import('./pages/PatientProfile'));
-const Appointments = lazy(() => import('./pages/Appointments'));
 const Staff = lazy(() => import('./pages/Staff'));
 const Pharmacy = lazy(() => import('./pages/Pharmacy'));
 const Laboratory = lazy(() => import('./pages/Laboratory'));
@@ -81,9 +80,13 @@ function Shell() {
   } else if (route === 'dashboard') {
     page = <Dashboard navigate={navigate} />;
   } else if (route === 'patients') {
-    page = segments[1] ? <PatientProfile key={segments[1]} patientId={segments[1]} navigate={navigate} /> : <Patients navigate={navigate} />;
+    page = segments[1] === 'appointments'
+      ? <Patients navigate={navigate} initialSection="appointments" />
+      : segments[1]
+        ? <PatientProfile key={segments[1]} patientId={segments[1]} navigate={navigate} />
+        : <Patients navigate={navigate} />;
   } else if (route === 'appointments') {
-    page = <Appointments />;
+    page = <Patients navigate={navigate} initialSection="appointments" />;
   } else if (route === 'doctors') {
     page = <Staff key="doctors" type="DOCTOR" />;
   } else if (route === 'nurses') {

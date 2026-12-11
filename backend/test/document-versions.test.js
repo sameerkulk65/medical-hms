@@ -18,7 +18,7 @@ const stored = key => path.join(process.env.DOCUMENT_STORAGE_DIR, key);
 const storedFiles = () => fs.readdirSync(process.env.DOCUMENT_STORAGE_DIR, { recursive: true }).filter(name => /\.(pdf|jpg|png)$/.test(String(name)));
 
 async function newPatient(admin) {
-    const res = await admin.call('POST', '/patients', { firstName: 'Ver', lastName: uniq('Test'), gender: 'FEMALE', phone: '9876543210' });
+    const res = await admin.call('POST', '/patients', { firstName: 'Ver', lastName: 'Patient', gender: 'FEMALE', phone: '9876543210' });
 
     assert.equal(res.status, 201, res.text);
 
@@ -182,4 +182,51 @@ test('replace: a discharge summary PDF follows the new version, and the old file
     assert.equal(next.admissionId, admission.id, 'the admission link carries over');
     assert.equal((await app.prisma.dischargeSummary.findUnique({ where: { admissionId: admission.id } })).pdfDocumentId, next.id, 'the summary now points at the new version');
     assert.equal((await app.prisma.document.findUnique({ where: { id: summaryPdf.body.data.id } })).status, 'AVAILABLE', 'the first PDF is still stored');
+});
+
+test('dynamic document categories: add, upload, filter, rename, remove and restore', async () => {
+    const admin = await app.admin();
+    const patient = await newPatient(admin);
+
+    const added = await admin.call('POST', '/documents/categories', { label: 'Vaccination Card' });
+
+    assert.equal(added.status, 201, added.text);
+    const key = added.body.data.value;
+    assert.ok(key.startsWith('CUSTOM_'));
+
+    const uploaded = await admin.call(
+        'POST',
+        `/documents/patient/${patient.id}?category=${encodeURIComponent(key)}&title=Vaccine`,
+        pdf('vax'),
+        { 'Content-Type': 'application/pdf', 'X-File-Name': 'vax.pdf' }
+    );
+
+    assert.equal(uploaded.status, 201, uploaded.text);
+    assert.equal(uploaded.body.data.category, key);
+    assert.equal(uploaded.body.data.categoryLabel, 'Vaccination Card');
+
+    const filtered = await admin.call('GET', `/documents/patient/${patient.id}?category=${encodeURIComponent(key)}`);
+
+    assert.equal(filtered.status, 200);
+    assert.equal(filtered.body.data.length, 1);
+
+    const otherList = await admin.call('GET', `/documents/patient/${patient.id}?category=OTHER`);
+
+    assert.equal(otherList.status, 200);
+    assert.equal(otherList.body.data.length, 0, 'custom category stays isolated from OTHER');
+
+    const removed = await admin.call('DELETE', `/documents/categories/${encodeURIComponent(key)}`);
+
+    assert.equal(removed.status, 200);
+
+    const stillReadable = await admin.call('GET', `/documents/patient/${patient.id}?category=${encodeURIComponent(key)}`);
+
+    assert.equal(stillReadable.status, 200);
+    assert.equal(stillReadable.body.data.length, 1, 'removing a category keeps existing uploaded documents readable');
+
+    const restored = await admin.call('PATCH', `/documents/categories/${encodeURIComponent(key)}`, { isActive: true, label: 'Immunization Record' });
+
+    assert.equal(restored.status, 200);
+    assert.equal(restored.body.data.isActive, true);
+    assert.equal(restored.body.data.label, 'Immunization Record');
 });

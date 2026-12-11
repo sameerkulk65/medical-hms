@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const prisma = require('../../config/database');
 const { dayRangeInTimeZone } = require('../../utils/time');
+const { createAppointmentInTx, mapSlotConflict } = require('../appointments/appointments.service');
 
 function cleanOptionalFields(data) {
     const cleaned = { ...data };
@@ -40,6 +41,43 @@ function accessibleWhere(scopeWhere, extra = {}) {
             ? { AND: [scopeWhere] }
             : {})
     };
+}
+
+// Register a new patient (and optionally book an initial appointment in the same transaction).
+async function createPatientWithAppointment(patientInput, appointmentInput, userId) {
+    const patientData = cleanOptionalFields(patientInput);
+
+    return mapSlotConflict(() => prisma.$transaction(async tx => {
+        let patient = null;
+
+        for (let attempt = 0; attempt < 5; attempt++) {
+            try {
+                patient = await tx.patient.create({
+                    data: {
+                        ...patientData,
+                        uhid: newUHID(),
+                        createdById: userId
+                    }
+                });
+                break;
+            } catch (error) {
+                if (!isUhidCollision(error)) throw error;
+            }
+        }
+
+        if (!patient) {
+            throw new Error('Unable to generate a unique patient ID. Please try again.');
+        }
+
+        const appointment = await createAppointmentInTx(
+            tx,
+            { ...appointmentInput, patientId: patient.id },
+            userId,
+            { skipPatientCheck: true }
+        );
+
+        return { patient, appointment };
+    }));
 }
 
 async function createPatient(data, userId) {
@@ -158,6 +196,7 @@ async function archivePatient(id, scopeWhere) {
 
 module.exports = {
     createPatient,
+    createPatientWithAppointment,
     listPatients,
     getPatientById,
     updatePatient,

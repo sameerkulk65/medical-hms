@@ -28,10 +28,13 @@ const medicineSchema = z.object({
     categoryId: z.string().uuid().optional().nullable(),
     manufacturer: optionalText(120),
     sellingPrice: money.default(0),
+    packSize: z.coerce.number().int().min(1).max(10000).default(1),
+    packUnit: z.string().trim().min(1).max(30).default('Unit'),
     reorderLevel: z.coerce.number().int().min(0).max(1000000).optional().nullable()
 });
 
 const listQuery = paging.extend({
+    limit: z.coerce.number().int().min(1).max(500).default(25),
     search: z.string().trim().max(100).optional(),
     status: z.enum(['LOW', 'OUT', 'NEAR_EXPIRY', 'EXPIRED']).optional(),
     categoryId: z.string().uuid().optional(),
@@ -94,15 +97,21 @@ router.post('/medicines/:id/stock', requirePermission('pharmacy:manage'), preven
     const body = parse(z.object({
         batchNumber: text(60, 'Batch number'),
         expiryDate: z.coerce.date(),
-        quantity: z.coerce.number().int().min(1).max(1000000),
+        quantity: z.coerce.number().int().min(1).max(1000000).optional(),
+        bundles: z.coerce.number().int().min(1).max(100000).optional(),
+        unitsPerBundle: z.coerce.number().int().min(1).max(10000).optional(),
         purchasePrice: money.default(0),
+        pricePerBundle: z.coerce.number().finite().min(0).max(10000000).optional().nullable(),
         supplierId: z.string().uuid().optional().nullable()
+    }).refine(data => data.quantity != null || data.bundles != null, {
+        message: 'Quantity or number of bundles is required.'
     }), req.body);
 
     const batch = await service.receiveStock(req.params.id, body, req.user);
+    const addedUnits = batch.receivedUnits ?? body.quantity;
 
-    audit(req, 'STOCK_RECEIVE', 'MedicineBatch', batch.id, `Received ${body.quantity} units`);
-    res.status(201).json({ success: true, message: 'Stock received.', data: batch });
+    audit(req, 'STOCK_RECEIVE', 'MedicineBatch', batch.id, `Received ${addedUnits} units`);
+    res.status(201).json({ success: true, message: `Stock received (+${addedUnits} units).`, data: batch });
 });
 
 router.post('/medicines/:id/adjust', requirePermission('pharmacy:manage'), preventReadOnlyWrites, async (req, res) => {

@@ -26,13 +26,13 @@ const flagInclude = {
     assignedDoctor: { select: { employee: { select: { id: true, firstName: true, lastName: true, phone: true } } } },
     markedBy: { select: { displayName: true } },
     resolvedBy: { select: { displayName: true } },
-    smsDeliveries: { orderBy: { createdAt: 'desc' }, take: 1 }
+    whatsappDeliveries: { orderBy: { createdAt: 'desc' }, take: 1 }
 };
 
 // What the screens get. The doctor's phone number is never included.
 function present(flag) {
     const allocation = flag.admission.bedAllocations[0];
-    const sms = flag.smsDeliveries[0];
+    const whatsapp = flag.whatsappDeliveries[0];
 
     return {
         id: flag.id,
@@ -49,7 +49,7 @@ function present(flag) {
         resolvedAt: flag.resolvedAt,
         resolvedBy: flag.resolvedBy ? flag.resolvedBy.displayName : null,
         resolutionNote: flag.resolutionNote,
-        sms: sms ? { id: sms.id, status: sms.status, attempts: sms.attempts, to: sms.toMasked, nextRetryAt: sms.nextRetryAt, sentAt: sms.sentAt, deliveredAt: sms.deliveredAt, error: sms.lastError } : null
+        whatsapp: whatsapp ? { id: whatsapp.id, status: whatsapp.status, attempts: whatsapp.attempts, to: whatsapp.toMasked, nextRetryAt: whatsapp.nextRetryAt, sentAt: whatsapp.sentAt, deliveredAt: whatsapp.deliveredAt, error: whatsapp.lastError } : null
     };
 }
 

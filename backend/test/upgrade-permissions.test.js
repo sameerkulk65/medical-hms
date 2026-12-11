@@ -8,7 +8,7 @@ const { run, parseArgs } = require('../scripts/upgrade-permissions');
 const matrix = require('../prisma/permissions.matrix.json');
 
 // What the upgrade is expected to add: 6 permissions (with 18 assignments to existing roles) and the Housekeeping role (3 assignments).
-const NEW_PERMISSIONS = ['beds:mark_clean', 'beds:request_cleaning', 'critical:read', 'critical:mark', 'critical:resolve', 'sms:retry'];
+const NEW_PERMISSIONS = ['beds:mark_clean', 'beds:request_cleaning', 'critical:read', 'critical:mark', 'critical:resolve', 'whatsapp:retry'];
 const NEW_ROLE = 'HOUSEKEEPING';
 const NEW_PERMISSION_ASSIGNMENTS = 18;
 const HOUSEKEEPING_ASSIGNMENTS = { 'wards:read': 'ALL', 'beds:mark_clean': 'ALL', 'staff:read_self': 'OWN' };

@@ -854,7 +854,7 @@ export default function Insurance() {
 
   return (
     <>
-      <PageHeader title="Insurance Management" subtitle="Policies, eligibility records, pre-authorizations, claims and settlements (internal workflow; nothing is sent to insurers automatically)" />
+      <PageHeader title="Insurance Management" subtitle="Policies, eligibility records, pre-authorizations, claims and settlements" />
 
       <div className="hms-stats">
         <StatCard label="Total policies" value={data?.totalPolicies ?? 0} hint={`${data?.activePolicies ?? 0} active`} loading={loading} />

@@ -532,3 +532,189 @@ test('accounts: a malformed id on the directory is now refused with 400', async 
         assert.equal((await as(IDS.HA).call('PUT', '/directory/not-a-uuid/schedule', { schedules: [] })).status, 400);
     } finally { await server.close(); }
 });
+
+test('directory: admin can update doctor profile details with validation and audit', async () => {
+    const audits = [];
+    const docRow = {
+        id: EMP.DOC,
+        employeeCode: 'DOC-001',
+        type: 'DOCTOR',
+        firstName: 'Meera',
+        lastName: 'Rao',
+        email: 'meera@gmail.com',
+        phone: '9876543210',
+        status: 'ACTIVE',
+        archivedAt: null,
+        qualification: 'MBBS, MD',
+        joiningDate: new Date('2025-01-01'),
+        department: null,
+        doctorProfile: {
+            employeeId: EMP.DOC,
+            specialization: 'General Medicine',
+            experienceYears: 8,
+            consultationFee: 500,
+            opdRoom: 'OPD-1',
+            bio: null,
+            acceptsAppointments: true,
+            schedules: []
+        },
+        nurseProfile: null
+    };
+    const haUser = account(IDS.HA, 'ha@hospital.test', 'HOSPITAL_ADMIN', ADMIN_PERMS);
+    const recUser = account(IDS.REC, 'rec@hospital.test', 'RECEPTIONIST', ['doctors:read', 'staff:update']);
+
+    const fake = {
+        $transaction: async fn => fn(fake),
+        userAccount: { findUnique: async ({ where }) => (where.id === IDS.HA ? haUser : recUser) },
+        auditLog: { create: async ({ data }) => audits.push(data) },
+        employee: {
+            findFirst: async ({ where }) => (where.id === EMP.DOC ? docRow : null),
+            findUnique: async ({ where }) => (where.id === EMP.DOC ? docRow : null),
+            update: async ({ data }) => Object.assign(docRow, data)
+        },
+        doctorProfile: {
+            update: async ({ data }) => Object.assign(docRow.doctorProfile, data)
+        }
+    };
+
+    installFakePrisma(fake);
+    const server = await startApp(freshRequire('../src/app'));
+    const call = (user, body) => {
+        const token = jwt.sign({ tokenVersion: 0 }, process.env.JWT_ACCESS_SECRET, {
+            subject: user.id, expiresIn: '5m', issuer: 'medicare-hms-v2', audience: 'medicare-hms-client'
+        });
+
+        return fetch(`${server.base}/api/staff/directory/${EMP.DOC}`, {
+            method: 'PATCH',
+            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        });
+    };
+
+    try {
+        assert.equal((await call(recUser, { opdRoom: 'OPD-9' })).status, 403, 'non-admin refused');
+        assert.equal((await call(haUser, { phone: '123' })).status, 400, 'invalid phone refused');
+        assert.equal((await call(haUser, { email: 'meera@yahoo.com' })).status, 400, 'non-gmail email refused');
+        assert.equal((await call(haUser, { firstName: 'Meera123' })).status, 400, 'digits in name refused');
+
+        const ok = await call(haUser, { consultationFee: 750, opdRoom: 'OPD-4', experienceYears: 10 });
+        const body = await ok.json();
+
+        assert.equal(ok.status, 200);
+        assert.equal(body.data.doctor.consultationFee, 750);
+        assert.equal(body.data.doctor.opdRoom, 'OPD-4');
+        assert.equal(body.data.doctor.experienceYears, 10);
+        assert.ok(audits.some(a => a.action === 'STAFF_PROFILE_UPDATE' && a.entityId === EMP.DOC));
+    } finally {
+        await server.close();
+    }
+});
+
+test('accounts: Super Admin can assign a Doctor as Hospital Head (HOSPITAL_ADMIN), while Hospital Admin cannot', async () => {
+    const { db, server, as } = await setup();
+
+    try {
+        const sa = await (await as(IDS.SA).call('GET', '/accounts')).json();
+        const saDoc = sa.data.find(row => row.employeeId === EMP.DOC);
+
+        assert.deepEqual(saDoc.assignableRoles, ['DOCTOR', 'HOSPITAL_ADMIN']);
+
+        assert.equal((await as(IDS.HA).call('POST', `/${EMP.DOC}/account`, { role: 'HOSPITAL_ADMIN' })).status, 403);
+
+        const created = await as(IDS.SA).call('POST', `/${EMP.DOC}/account`, { role: 'HOSPITAL_ADMIN' });
+        const createdBody = await created.json();
+
+        assert.equal(created.status, 201);
+        assert.equal(createdBody.data.role.key, 'HOSPITAL_ADMIN');
+
+        const demote = await as(IDS.SA).call('PATCH', `/accounts/${createdBody.data.id}`, { role: 'DOCTOR' });
+
+        assert.equal(demote.status, 200);
+        assert.equal((await demote.json()).data.role.key, 'DOCTOR');
+
+        const promote = await as(IDS.SA).call('PATCH', `/accounts/${createdBody.data.id}`, { role: 'HOSPITAL_ADMIN' });
+
+        assert.equal(promote.status, 200);
+        assert.equal((await promote.json()).data.role.key, 'HOSPITAL_ADMIN');
+        assert.equal(db.users.find(u => u.id === createdBody.data.id).role.key, 'HOSPITAL_ADMIN');
+    } finally {
+        await server.close();
+    }
+});
+
+test('accounts: only one Doctor can be assigned as Hospital Head at a time', async () => {
+    const doc1Id = U(91);
+    const doc2Id = U(92);
+    const saUser = account(IDS.SA, 'sa@hospital.test', 'SUPER_ADMIN', ADMIN_PERMS);
+    const doc1 = { id: doc1Id, employeeCode: 'DOC-1', type: 'DOCTOR', firstName: 'Anjali', lastName: 'Kulkarni', email: 'anjali@gmail.com', status: 'ACTIVE', archivedAt: null, account: null };
+    const doc2 = { id: doc2Id, employeeCode: 'DOC-2', type: 'DOCTOR', firstName: 'Sandeep', lastName: 'Iyer', email: 'sandeep@gmail.com', status: 'ACTIVE', archivedAt: null, account: null };
+    const users = [saUser];
+    const employees = [doc1, doc2];
+    const audits = [];
+
+    const fake = {
+        $transaction: async fn => fn(fake),
+        auditLog: { create: async ({ data }) => audits.push(data) },
+        role: { findUnique: async ({ where }) => ROLES[where.key] || null },
+        employee: {
+            findUnique: async ({ where }) => employees.find(e => e.id === where.id) || null,
+            findMany: async () => employees,
+            count: async () => employees.length
+        },
+        userAccount: {
+            findUnique: async ({ where }) => {
+                const u = where.email ? users.find(x => x.email === where.email) : users.find(x => x.id === where.id);
+                return u ? { ...u, role: { ...(ROLES[u.role.key] || u.role), permissions: u.role?.permissions || [] } } : null;
+            },
+            findFirst: async ({ where }) => {
+                const match = users.find(u =>
+                    u.role?.key === 'HOSPITAL_ADMIN' &&
+                    (!where?.id?.not || u.id !== where.id.not) &&
+                    employees.some(e => e.id === u.employeeId && e.type === 'DOCTOR' && !e.archivedAt)
+                );
+                return match ? { id: match.id, employeeId: match.employeeId, displayName: match.displayName } : null;
+            },
+            create: async ({ data }) => {
+                const role = Object.values(ROLES).find(r => r.id === data.roleId);
+                const created = { id: U(users.length + 20), ...data, role, createdAt: new Date() };
+                users.push(created);
+                const emp = employees.find(e => e.id === data.employeeId);
+                if (emp) emp.account = created;
+                return created;
+            },
+            update: async ({ where, data }) => {
+                const u = users.find(x => x.id === where.id);
+                if (data.roleId) u.role = Object.values(ROLES).find(r => r.id === data.roleId);
+                Object.assign(u, data);
+                return u;
+            }
+        },
+        refreshToken: { updateMany: async () => ({ count: 0 }) }
+    };
+
+    installFakePrisma(fake);
+    const server = await startApp(freshRequire('../src/app'));
+    const saToken = jwt.sign({ tokenVersion: 0 }, process.env.JWT_ACCESS_SECRET, { subject: IDS.SA, expiresIn: '5m', issuer: 'medicare-hms-v2', audience: 'medicare-hms-client' });
+    const call = (method, path, body) => fetch(`${server.base}/api/staff${path}`, {
+        method,
+        headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+        body: body ? JSON.stringify(body) : undefined
+    });
+
+    try {
+        assert.equal((await call('POST', `/${doc1Id}/account`, { role: 'HOSPITAL_ADMIN' })).status, 201);
+        assert.equal((await call('POST', `/${doc2Id}/account`, { role: 'HOSPITAL_ADMIN' })).status, 409, 'second doctor cannot also become Hospital Head');
+        assert.equal((await call('POST', `/${doc2Id}/account`, { role: 'DOCTOR' })).status, 201);
+        assert.equal((await call('PATCH', `/accounts/${doc2.account.id}`, { role: 'HOSPITAL_ADMIN' })).status, 409, 'promoting second doctor is also refused');
+
+        const listBody = await (await call('GET', '/accounts')).json();
+        const doc2Row = listBody.data.find(row => row.employeeId === doc2Id);
+        assert.deepEqual(doc2Row.assignableRoles, ['DOCTOR']);
+
+        // Demoting doc1 frees the Hospital Head slot for doc2
+        assert.equal((await call('PATCH', `/accounts/${doc1.account.id}`, { role: 'DOCTOR' })).status, 200);
+        assert.equal((await call('PATCH', `/accounts/${doc2.account.id}`, { role: 'HOSPITAL_ADMIN' })).status, 200);
+    } finally {
+        await server.close();
+    }
+});

@@ -3,6 +3,7 @@ import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useAsync, useDebounced, formatDate, formatDateTime, fullName, titleCase } from '../hooks';
 import { Badge, EmptyState, ErrorBanner, PageHeader, Pagination, Panel, SearchBox, Spinner, StatCard, Tabs } from '../components/ui';
+import { usePrintedDocs } from '../utils/printedDocs';
 import { AdmissionBadge, AdmissionDetail, DischargeModal, DischargeSummaryModal } from './Admissions';
 
 const bedText = bed => (bed ? `${bed.wardName} · ${bed.roomNumber ? `Room ${bed.roomNumber} · ` : ''}Bed ${bed.bedNumber}` : '—');
@@ -53,7 +54,7 @@ function ReadyTab({ onChanged }) {
       <Pagination pagination={list.data?.pagination} onPage={setPage} />
 
       {target && <DischargeModal admission={target} onClose={() => setTarget(null)} onSaved={() => { const id = target.id; setTarget(null); list.reload(); onChanged(); setDetailId(`summary:${id}`); }} />}
-      {detailId && String(detailId).startsWith('summary:') && <DischargeSummaryModal admissionId={detailId.slice(8)} onClose={() => setDetailId(null)} />}
+      {detailId && String(detailId).startsWith('summary:') && <DischargeSummaryModal admissionId={detailId.slice(8)} autoDownload onClose={() => setDetailId(null)} />}
       {detailId && !String(detailId).startsWith('summary:') && <AdmissionDetail admissionId={detailId} onClose={() => { setDetailId(null); list.reload(); onChanged(); }} onChanged={() => { list.reload(); onChanged(); }} />}
     </Panel>
   );
@@ -68,6 +69,7 @@ function RecordsTab() {
 
   const list = useAsync(() => api('/admissions/discharges', { params: { page, limit: 10, search: query } }), [page, query]);
   const rows = list.data?.data || [];
+  const { isPrinted } = usePrintedDocs(rows.map(item => `discharge:${item.admissionId}`));
 
   return (
     <Panel flush>
@@ -92,7 +94,9 @@ function RecordsTab() {
                   <td>{formatDate(item.admittedAt)} – {formatDate(item.dischargedAt)}</td>
                   <td>{item.followUpDate ? formatDate(item.followUpDate) : '—'}</td>
                   <td className="actions">
-                    <button type="button" className="hms-btn small ghost" onClick={() => setSummaryId(item.admissionId)}>Summary / print</button>{' '}
+                    <button type="button" className="hms-btn small ghost" onClick={() => setSummaryId(item.admissionId)}>
+                      {isPrinted(`discharge:${item.admissionId}`) ? 'Summary / print (Printed)' : 'Summary / print'}
+                    </button>{' '}
                     <button type="button" className="hms-btn small ghost" onClick={() => setDetail(item.admissionId)}>Documents</button>
                   </td>
                 </tr>

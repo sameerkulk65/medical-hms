@@ -23,6 +23,7 @@ const {
 } = require('../../middleware/password-change.middleware');
 
 const router = express.Router();
+const nurseSchedule = require('./nurseSchedule.service');
 
 // A malformed id is refused before it reaches the database.
 router.param('id', validateUuidParam);
@@ -104,6 +105,28 @@ const accountWriteLimiter = rateLimit({
     keyGenerator: req => `staff-accounts:${req.user.id}`,
     message: { success: false, message: 'Too many account changes. Please try again later.' }
 });
+
+// Update doctor/nurse employment status (separate from login account status)
+router.patch(
+    '/directory/:id/status',
+    requirePermission('staff:update'),
+    requireStaffAdministrator,
+    preventReadOnlyWrites,
+    requireTrustedOrigin,
+    accountWriteLimiter,
+    staffDirectory.updateEmploymentStatus
+);
+
+// Update doctor/nurse profile details
+router.patch(
+    '/directory/:id',
+    requirePermission('staff:update'),
+    requireStaffAdministrator,
+    preventReadOnlyWrites,
+    requireTrustedOrigin,
+    accountWriteLimiter,
+    staffDirectory.updateProfile
+);
 
 const accountRole = z.enum(['HOSPITAL_ADMIN', 'DOCTOR', 'NURSE', 'RECEPTIONIST', 'PHARMACIST', 'LAB_TECHNICIAN', 'ACCOUNTANT', 'HR_MANAGER', 'HOUSEKEEPING']);
 
@@ -212,5 +235,152 @@ router.post('/nurses/:id/wards', ...wardAssignmentWrite, async (req, res) => {
 router.post('/nurses/:id/wards/:assignmentId/end', ...wardAssignmentWrite, async (req, res) => {
     res.json({ success: true, message: 'Assignment ended. It is kept as history.', data: await wardAssignments.end(req, req.params.id, req.params.assignmentId) });
 });
+// ---- Nurse duty scheduling --------------------------------------------
+
+const scheduleDate = z.string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD');
+
+router.get('/nurse-schedule', requirePermission('staff:read'), async (req, res) => {
+    const query = parse(z.object({
+        from: scheduleDate,
+        to: scheduleDate,
+        wardId: z.string().uuid().optional()
+    }).strict(), req.query);
+
+    if (query.from > query.to) {
+        return res.status(400).json({
+            success: false,
+            message: 'End date must be after start date.'
+        });
+    }
+
+    const data = await nurseSchedule.getSchedule(
+        query.from,
+        query.to,
+        query.wardId
+    );
+
+    res.json({ success: true, data });
+});
+
+router.post(
+    '/nurse-schedule/generate',
+    requirePermission('staff:reassign_duties'),
+    requireStaffAdministrator,
+    preventReadOnlyWrites,
+    requireTrustedOrigin,
+    async (req, res) => {
+        const body = parse(z.object({
+            from: scheduleDate,
+            to: scheduleDate,
+            nursesPerShift: z.number().int().min(1).max(30),
+            wardId: z.string().uuid().optional()
+        }).strict(), req.body);
+
+        if (body.from > body.to) {
+            return res.status(400).json({
+                success: false,
+                message: 'End date must be after start date.'
+            });
+        }
+
+        const days = Math.floor(
+            (new Date(`${body.to}T00:00:00Z`) -
+             new Date(`${body.from}T00:00:00Z`)) / 86400000
+        );
+
+        if (days > 30) {
+            return res.status(400).json({
+                success: false,
+                message: 'Maximum scheduling period is 31 days.'
+            });
+        }
+
+        const result = await nurseSchedule.generateSchedule({
+            ...body,
+            createdById: req.user.id
+        });
+
+        recordAudit({
+            req,
+            action: 'NURSE_SCHEDULE_GENERATE',
+            entityType: 'ShiftAssignment',
+            summary: `Generated ${result.created} nurse duty shift(s) from ${body.from} to ${body.to}`
+        });
+
+        res.status(201).json({
+            success: true,
+            message: `${result.created} nurse duties generated.`,
+            data: result
+        });
+    }
+);
+
+router.post(
+    '/nurse-schedule',
+    requirePermission('staff:reassign_duties'),
+    requireStaffAdministrator,
+    preventReadOnlyWrites,
+    requireTrustedOrigin,
+    async (req, res) => {
+        const body = parse(z.object({
+            employeeId: z.string().uuid(),
+            date: scheduleDate,
+            shiftType: z.enum(['MORNING', 'EVENING', 'NIGHT']),
+            wardId: z.string().uuid().optional(),
+            note: z.string().trim().max(200).optional()
+        }).strict(), req.body);
+
+        const created = await nurseSchedule.assignShift({
+            ...body,
+            createdById: req.user.id
+        });
+
+        recordAudit({
+            req,
+            action: 'NURSE_SHIFT_ASSIGN',
+            entityType: 'ShiftAssignment',
+            entityId: created.id,
+            summary: `Assigned nurse ${created.employee.employeeCode} to ${created.shiftType} shift on ${body.date}`
+        });
+
+        res.status(201).json({
+            success: true,
+            message: 'Nurse duty assigned.',
+            data: created
+        });
+    }
+);
+
+router.patch(
+    '/nurse-schedule/:id',
+    requirePermission('staff:reassign_duties'),
+    requireStaffAdministrator,
+    preventReadOnlyWrites,
+    requireTrustedOrigin,
+    async (req, res) => {
+        const body = parse(z.object({
+            status: z.enum(['SCHEDULED', 'COMPLETED', 'MISSED', 'CANCELLED']).optional(),
+            wardId: z.string().uuid().nullable().optional(),
+            note: z.string().trim().max(200).nullable().optional()
+        }).strict(), req.body);
+
+        const updated = await nurseSchedule.updateShift(req.params.id, body);
+
+        recordAudit({
+            req,
+            action: 'NURSE_SHIFT_UPDATE',
+            entityType: 'ShiftAssignment',
+            entityId: updated.id,
+            summary: `Updated nurse ${updated.employee.employeeCode} shift (${Object.keys(body).join(', ')})`
+        });
+
+        res.json({
+            success: true,
+            message: 'Nurse duty updated.',
+            data: updated
+        });
+    }
+);
 
 module.exports = router;

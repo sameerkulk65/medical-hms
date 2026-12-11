@@ -128,6 +128,50 @@ router.post('/orders/:id/cancel', requirePermission('lab:order'), preventReadOnl
     res.json({ success: true, message: 'Lab order cancelled.' });
 });
 
+function requireAnyPermission(keys, deniedMessage) {
+    return (req, res, next) => {
+        const held = req.user?.permissions?.find(item => keys.includes(item.key));
+
+        if (!held) {
+            recordAudit({ req, action: 'PERMISSION_DENIED', entityType: 'Permission', summary: `${req.method} ${req.baseUrl}${req.path} needs ${keys.join(' or ')}` });
+            return res.status(403).json({ success: false, message: deniedMessage });
+        }
+
+        req.permissionScope = held.scope;
+        next();
+    };
+}
+
+const canGenerateLabInvoice = requireAnyPermission(
+    ['lab:process', 'billing:create'],
+    'You do not have permission to generate a laboratory invoice.'
+);
+
+const canReadLabInvoice = requireAnyPermission(
+    ['lab:process', 'billing:read', 'billing:create'],
+    'You do not have permission to view laboratory invoices.'
+);
+
+router.post('/orders/:id/invoice', canGenerateLabInvoice, preventReadOnlyWrites, async (req, res) => {
+    const body = parse(z.object({
+        itemId: z.string().uuid().optional().nullable(),
+        discount: money.default(0),
+        tax: money.default(0)
+    }), req.body || {});
+
+    const invoice = await service.generateOrderInvoice(req.params.id, req.user, req.permissionScope, body);
+    const order = await service.getOrder(req.params.id, req.user, req.permissionScope);
+
+    audit(req, 'LAB_INVOICE_CREATE', req.params.id, `Lab invoice ${invoice.invoiceNumber} generated`);
+    res.status(201).json({ success: true, message: `Invoice ${invoice.invoiceNumber} generated.`, data: { invoice, order } });
+});
+
+router.get('/invoices/:id', canReadLabInvoice, async (req, res) => {
+    const invoice = await service.getLabInvoice(req.params.id, req.user, req.permissionScope);
+
+    res.json({ success: true, data: invoice });
+});
+
 router.post('/items/:id/result', requirePermission('lab:process'), preventReadOnlyWrites, async (req, res) => {
     const body = parse(z.object({
         value: text(200, 'Result value'),

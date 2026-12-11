@@ -64,6 +64,179 @@ function PreviewModal({ doc, onClose }) {
   );
 }
 
+function CameraCaptureModal({ categoryLabel, onUploadNow, onAddPage, onFallbackFile, onClose }) {
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const [facingMode, setFacingMode] = useState('environment');
+  const [starting, setStarting] = useState(true);
+  const [cameraError, setCameraError] = useState('');
+  const [captured, setCaptured] = useState(null);
+  const [title, setTitle] = useState(() => `${categoryLabel || 'Patient photo'} · ${new Date().toLocaleDateString('en-IN')}`);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+
+  const stopStream = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(track => track.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) videoRef.current.srcObject = null;
+  };
+
+  useEffect(() => {
+    if (captured) {
+      stopStream();
+      return undefined;
+    }
+
+    let cancelled = false;
+    setStarting(true);
+    setCameraError('');
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setStarting(false);
+      setCameraError('Live camera access is not available in this browser. Choose a photo file instead.');
+      return undefined;
+    }
+
+    navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: facingMode }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      audio: false
+    })
+      .then(stream => {
+        if (cancelled) {
+          stream.getTracks().forEach(track => track.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play().catch(() => {});
+        }
+        setStarting(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setStarting(false);
+        setCameraError('Could not open the camera. Allow camera permission or choose a photo file from your device.');
+      });
+
+    return () => {
+      cancelled = true;
+      stopStream();
+    };
+  }, [facingMode, captured]);
+
+  useEffect(() => () => {
+    if (captured?.url) URL.revokeObjectURL(captured.url);
+  }, [captured]);
+
+  function captureFrame() {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      setCameraError('Camera is still getting ready. Please try again in a moment.');
+      return;
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    canvas.toBlob(blob => {
+      if (!blob) {
+        setCameraError('Could not capture the photo. Please try again.');
+        return;
+      }
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const file = new File([blob], `camera-photo-${stamp}.jpg`, { type: 'image/jpeg' });
+      const url = URL.createObjectURL(file);
+      setCaptured({ file, url });
+      setUploadError('');
+    }, 'image/jpeg', 0.92);
+  }
+
+  function retake() {
+    if (captured?.url) URL.revokeObjectURL(captured.url);
+    setCaptured(null);
+    setUploadError('');
+  }
+
+  async function uploadDirect() {
+    if (!captured?.file) return;
+    setUploading(true);
+    setUploadError('');
+    try {
+      await onUploadNow(captured.file, title.trim());
+    } catch (err) {
+      setUploadError(describeError(err));
+      setUploading(false);
+    }
+  }
+
+  return (
+    <Modal title="Take photo" onClose={onClose} size="large">
+      {cameraError && (
+        <div className="hms-error" role="alert">
+          {cameraError}
+        </div>
+      )}
+      {uploadError && (
+        <div className="hms-error" role="alert">
+          {uploadError}
+        </div>
+      )}
+
+      {!captured ? (
+        <>
+          <div style={{ position: 'relative', background: '#07131d', borderRadius: 10, overflow: 'hidden', minHeight: 300, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <video ref={videoRef} autoPlay playsInline muted style={{ width: '100%', maxHeight: '62vh', objectFit: 'contain', display: cameraError ? 'none' : 'block' }} />
+            {starting && !cameraError && <Spinner label="Opening camera…" />}
+          </div>
+          <div className="hms-modal-actions" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <div className="hms-inline-form">
+              <button type="button" className="hms-btn ghost" onClick={() => setFacingMode(mode => (mode === 'environment' ? 'user' : 'environment'))}>
+                Switch camera
+              </button>
+              <button type="button" className="hms-btn ghost" onClick={() => { stopStream(); onClose(); onFallbackFile(); }}>
+                Choose photo file
+              </button>
+            </div>
+            <div className="hms-inline-form">
+              <button type="button" className="hms-btn ghost" onClick={() => { stopStream(); onClose(); }}>Cancel</button>
+              <button type="button" className="hms-btn primary" disabled={starting || Boolean(cameraError)} onClick={captureFrame}>
+                Capture photo
+              </button>
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
+          <div style={{ background: '#07131d', borderRadius: 10, overflow: 'hidden', padding: 8, textAlign: 'center' }}>
+            <img src={captured.url} alt="Captured photo preview" style={{ maxWidth: '100%', maxHeight: '56vh', borderRadius: 6 }} />
+          </div>
+          <div style={{ marginTop: 12 }}>
+            <Field label="Document name">
+              <input value={title} maxLength={150} onChange={event => setTitle(event.target.value)} disabled={uploading} />
+            </Field>
+          </div>
+          <div className="hms-modal-actions" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <button type="button" className="hms-btn ghost" disabled={uploading} onClick={retake}>Retake</button>
+            <div className="hms-inline-form">
+              <button type="button" className="hms-btn ghost" disabled={uploading} onClick={() => { onAddPage(captured.file); onClose(); }}>
+                Add to multi-page scan
+              </button>
+              <button type="button" className="hms-btn primary" disabled={uploading} onClick={uploadDirect}>
+                {uploading ? 'Uploading…' : 'Upload photo'}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+    </Modal>
+  );
+}
+
 function HistoryModal({ doc, onClose }) {
   const detail = useAsync(() => api(`/documents/${doc.id}`).then(res => res.data), [doc.id]);
   const history = detail.data?.history || [];
@@ -234,93 +407,213 @@ function VersionsModal({ doc, onClose, onPreview, onDownload }) {
   );
 }
 
-// Documents of one patient, or of one admission / claim / policy / pre-authorization
-// when the matching id is given. Upload, preview, download, history and removal all
-// go through the API, which checks permission and patient access for every request.
-// Records the system creates itself, shown beside the uploaded files of the same kind.
-const GENERATED = {
-  prescription: { tab: 'prescriptions', label: 'Prescriptions written here', permission: 'prescriptions:read' },
-  lab: { tab: 'lab', label: 'Lab orders and results', permission: 'lab:read' },
-  discharge: { tab: 'admissions', label: 'Discharge summaries', permission: 'discharge:read' },
-  admission: { tab: 'admissions', label: 'Admissions', permission: 'admissions:read' }
-};
+function ManageCategoriesModal({ mayManage, onSelectCategory, onChanged, onClose }) {
+  const { toast } = useFeedback();
+  const state = useAsync(() => api('/documents/categories', { params: { includeInactive: 'true' } }).then(res => res.data || []), []);
+  const [newLabel, setNewLabel] = useState('');
+  const [editingKey, setEditingKey] = useState('');
+  const [editingLabel, setEditingLabel] = useState('');
+  const [busyKey, setBusyKey] = useState('');
+  const [error, setError] = useState('');
 
-// Organised by record type: registration forms, admission forms, discharge summaries,
-// prescriptions, lab reports, medical reports, consent forms, billing receipts,
-// insurance documents and previous records. Counts come from the server and only
-// include what this user is allowed to see.
-function RecordChecklist({ summary, group, onPick, onAdd, onOpenTab, canBilling, mayUpload }) {
-  const { can } = useAuth();
-  const types = summary.data?.types || [];
+  const items = state.data || [];
+  const active = items.filter(item => item.isActive);
+  const removed = items.filter(item => !item.isActive);
+
+  async function addCategory(event) {
+    event.preventDefault();
+    const label = newLabel.trim();
+
+    if (label.length < 2) return setError('Enter a category name (at least 2 characters).');
+
+    setError('');
+    setBusyKey('__add__');
+
+    try {
+      const res = await api('/documents/categories', { method: 'POST', body: { label } });
+
+      toast.success(res.message || 'Category added.');
+      setNewLabel('');
+      if (res.data?.value) onSelectCategory?.(res.data.value);
+      await state.reload();
+      onChanged?.();
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setBusyKey('');
+    }
+  }
+
+  async function saveRename(key) {
+    const label = editingLabel.trim();
+
+    if (label.length < 2) return setError('Category name must be at least 2 characters.');
+
+    setError('');
+    setBusyKey(key);
+
+    try {
+      const res = await api(`/documents/categories/${encodeURIComponent(key)}`, { method: 'PATCH', body: { label } });
+
+      toast.success(res.message || 'Category updated.');
+      setEditingKey('');
+      setEditingLabel('');
+      await state.reload();
+      onChanged?.();
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setBusyKey('');
+    }
+  }
+
+  async function removeCategory(item) {
+    setError('');
+    setBusyKey(item.value);
+
+    try {
+      const res = await api(`/documents/categories/${encodeURIComponent(item.value)}`, { method: 'DELETE' });
+
+      toast.success(res.message || 'Category removed.');
+      await state.reload();
+      onChanged?.();
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setBusyKey('');
+    }
+  }
+
+  async function restoreCategory(item) {
+    setError('');
+    setBusyKey(item.value);
+
+    try {
+      const res = await api(`/documents/categories/${encodeURIComponent(item.value)}`, { method: 'PATCH', body: { isActive: true } });
+
+      toast.success(`Restored "${item.label}".`);
+      if (res.data?.value) onSelectCategory?.(res.data.value);
+      await state.reload();
+      onChanged?.();
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setBusyKey('');
+    }
+  }
 
   return (
-    <div style={{ marginBottom: 16 }}>
-      <div className="hms-details" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 10 }}>
-        {types.map(type => {
-          const generated = GENERATED[type.key];
-          const selected = group === type.key;
+    <Modal title="Manage document categories" onClose={onClose}>
+      {error && <div className="hms-error" role="alert">{error}</div>}
+      {state.error && <ErrorBanner error={state.error} onRetry={state.reload} />}
 
-          return (
-            <div key={type.key} className="hms-panel" style={{ margin: 0, outline: selected ? '2px solid var(--primary)' : 'none' }}>
-              <div className="hms-panel-body" style={{ padding: 12 }}>
-                <button type="button" className="hms-link" style={{ fontWeight: 700, textAlign: 'left' }} aria-pressed={selected} onClick={() => onPick(selected ? '' : type.key)}>{type.label}</button>
-                <div style={{ fontSize: 22, fontWeight: 700 }}>{type.count}</div>
-                <small className="hms-muted">{type.count === 1 ? 'file' : 'files'} uploaded</small>
-                <div style={{ marginTop: 6, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  {mayUpload && type.uploadCategories.length > 0 && <button type="button" className="hms-btn small ghost" onClick={() => onAdd(type)}>Add</button>}
-                  {generated && onOpenTab && can(generated.permission) && <button type="button" className="hms-btn small ghost" onClick={() => onOpenTab(generated.tab)}>{generated.label}</button>}
-                </div>
-              </div>
-            </div>
-          );
-        })}
+      {mayManage && (
+        <form onSubmit={addCategory} className="hms-inline-form" style={{ marginBottom: 14 }}>
+          <input
+            className="hms-input"
+            style={{ flex: 1, minWidth: 200 }}
+            value={newLabel}
+            maxLength={80}
+            onChange={event => setNewLabel(event.target.value)}
+            placeholder="New category name (e.g. Vaccination card, Referral letter)"
+            disabled={busyKey === '__add__'}
+          />
+          <button type="submit" className="hms-btn primary" disabled={busyKey === '__add__'}>
+            {busyKey === '__add__' ? 'Adding…' : '+ Add category'}
+          </button>
+        </form>
+      )}
 
-        {canBilling && onOpenTab && (
-          <div className="hms-panel" style={{ margin: 0 }}>
-            <div className="hms-panel-body" style={{ padding: 12 }}>
-              <strong>Billing receipts</strong>
-              <div><small className="hms-muted">Printed from each invoice and payment.</small></div>
-              <div style={{ marginTop: 6 }}><button type="button" className="hms-btn small ghost" onClick={() => onOpenTab('billing')}>Open invoices</button></div>
+      {state.loading && !state.data ? <Spinner label="Loading categories…" /> : (
+        <>
+          <p className="hms-muted" style={{ margin: '0 0 8px', fontSize: 13 }}>
+            Active categories ({active.length}) — existing uploaded documents remain viewable even if you remove a category.
+          </p>
+          <ul className="doc-cat-manage">
+            {active.map(item => (
+              <li key={item.value}>
+                {editingKey === item.value ? (
+                  <div className="hms-inline-form" style={{ flex: 1 }}>
+                    <input
+                      className="hms-input"
+                      style={{ flex: 1 }}
+                      value={editingLabel}
+                      maxLength={80}
+                      onChange={event => setEditingLabel(event.target.value)}
+                    />
+                    <button type="button" className="hms-btn small primary" disabled={busyKey === item.value} onClick={() => saveRename(item.value)}>Save</button>
+                    <button type="button" className="hms-btn small ghost" onClick={() => { setEditingKey(''); setEditingLabel(''); }}>Cancel</button>
+                  </div>
+                ) : (
+                  <>
+                    <span>{item.label} {!item.isBuiltIn && <small className="hms-muted">· custom</small>}</span>
+                    {mayManage && (
+                      <div className="hms-inline-form">
+                        <button type="button" className="hms-btn small ghost" disabled={Boolean(busyKey)} onClick={() => { setEditingKey(item.value); setEditingLabel(item.label); }}>Rename</button>
+                        <button type="button" className="hms-btn small danger-ghost" disabled={Boolean(busyKey) || active.length <= 1} onClick={() => removeCategory(item)}>Remove</button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+
+          {removed.length > 0 && (
+            <div style={{ marginTop: 14 }}>
+              <p className="hms-muted" style={{ margin: '0 0 8px', fontSize: 13 }}>Removed categories ({removed.length})</p>
+              <ul className="doc-cat-manage is-removed">
+                {removed.map(item => (
+                  <li key={item.value}>
+                    <span className="hms-muted">{item.label}</span>
+                    {mayManage && (
+                      <button type="button" className="hms-btn small ghost" disabled={Boolean(busyKey)} onClick={() => restoreCategory(item)}>Restore</button>
+                    )}
+                  </li>
+                ))}
+              </ul>
             </div>
-          </div>
-        )}
+          )}
+        </>
+      )}
+
+      <div className="hms-modal-actions">
+        <button type="button" className="hms-btn ghost" onClick={onClose}>Done</button>
       </div>
-    </div>
+    </Modal>
   );
 }
 
-export default function DocumentsPanel({ patientId, admissionId, claimId, patientInsuranceId, preAuthorizationId, categories: onlyCategories, defaultCategory, onOpenTab }) {
+export default function DocumentsPanel({ patientId, admissionId, claimId, patientInsuranceId, preAuthorizationId, categories: onlyCategories, defaultCategory }) {
   const { can } = useAuth();
   const { toast } = useFeedback();
   const mayRead = READ_KEYS.some(key => can(key));
   const mayUpload = UPLOAD_KEYS.some(key => can(key));
+  const mayManageCategories = mayUpload || can('patients:update');
   const mayRemove = can('patients:archive');
 
-  const meta = useAsync(() => api('/documents/categories'), []);
-  const allCategories = (meta.data?.data || []).filter(item => !onlyCategories || onlyCategories.includes(item.value));
+  const [version, setVersion] = useState(0); // bump after an upload, removal or category update
+  const meta = useAsync(() => api('/documents/categories'), [version]);
+  const allCategories = (meta.data?.data || []).filter(item => !onlyCategories || onlyCategories.includes(item.value) || onlyCategories.includes(item.baseCategory));
 
   const [category, setCategory] = useState('');
-  const [group, setGroup] = useState(''); // a record type key from the checklist
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [dialog, setDialog] = useState(null);
-  const [version, setVersion] = useState(0); // bump after an upload or removal
+  const [dragging, setDragging] = useState(false);
   const query = useDebounced(search);
-  const uploadSection = useRef(null);
 
-  // The checklist is for the whole patient file, not for a single admission or claim.
   const patientLevel = !admissionId && !claimId && !patientInsuranceId && !preAuthorizationId && !onlyCategories;
   const summary = useAsync(
-    () => (mayRead && patientLevel ? api(`/documents/patient/${patientId}/summary`) : Promise.resolve({ data: { types: [] } })),
+    () => (mayRead && patientLevel ? api(`/documents/patient/${patientId}/summary`) : Promise.resolve({ data: { categories: [], total: 0 } })),
     [patientId, patientLevel, mayRead, version]
   );
-  const groupCategories = (summary.data?.data?.types || []).find(type => type.key === group)?.categories;
 
   const list = useAsync(
     () => (mayRead
-      ? api(`/documents/patient/${patientId}`, { params: { page, limit: 8, category, categories: groupCategories && !category ? groupCategories.join(',') : undefined, search: query, admissionId, claimId, patientInsuranceId, preAuthorizationId } })
+      ? api(`/documents/patient/${patientId}`, { params: { page, limit: 8, category: category || undefined, search: query, admissionId, claimId, patientInsuranceId, preAuthorizationId } })
       : Promise.resolve({ data: [], pagination: null })),
-    [patientId, page, category, groupCategories?.join(','), query, admissionId, claimId, patientInsuranceId, preAuthorizationId, version]
+    [patientId, page, category, query, admissionId, claimId, patientInsuranceId, preAuthorizationId, version]
   );
 
   const fileInput = useRef(null);
@@ -340,8 +633,12 @@ export default function DocumentsPanel({ patientId, admissionId, claimId, patien
   );
 
   useEffect(() => {
-    if (!form.category && allCategories.length) setForm(previous => ({ ...previous, category: defaultCategory || allCategories[0].value }));
-  }, [allCategories.length]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!allCategories.length) return;
+    if (!form.category || !allCategories.some(item => item.value === form.category)) {
+      const preferred = allCategories.find(item => item.value === defaultCategory)?.value || allCategories[0].value;
+      setForm(previous => ({ ...previous, category: preferred }));
+    }
+  }, [allCategories, defaultCategory, form.category]);
 
   useEffect(() => () => pages.forEach(page => URL.revokeObjectURL(page.url)), []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -511,18 +808,71 @@ export default function DocumentsPanel({ patientId, admissionId, claimId, patien
     }
   }
 
+  async function uploadCameraPhoto(file, title) {
+    if (!form.category) throw new Error('Choose a document category first.');
+
+    await apiUpload(`/documents/patient/${patientId}`, file, {
+      category: form.category,
+      title: title || file.name,
+      description: form.description.trim(),
+      admissionId: admissionId || admissionLink || undefined,
+      claimId,
+      patientInsuranceId,
+      preAuthorizationId
+    });
+
+    toast.success('Photo uploaded.');
+    setForm(previous => ({ ...previous, description: '' }));
+    setPage(1);
+    setVersion(value => value + 1);
+    setDialog(null);
+  }
+
+  function addCapturedPage(file) {
+    setPages(previous => [...previous, {
+      key: `${file.name}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      url: URL.createObjectURL(file),
+      file
+    }]);
+  }
+
   if (!mayRead && !mayUpload) {
     return <EmptyState title="Documents are not available to your role" hint="Ask an administrator if you need access." />;
   }
 
   const rows = list.data?.data || [];
+  const summaryCategories = summary.data?.data?.categories || [];
+  const summaryTotal = summary.data?.data?.total || 0;
+
+  function handleDrop(event) {
+    event.preventDefault();
+    setDragging(false);
+    const dropped = Array.from(event.dataTransfer?.files || []);
+
+    if (dropped.length) addToQueue(dropped);
+  }
 
   return (
     <div>
       {mayUpload && (
-        <form ref={uploadSection} onSubmit={submit} noValidate className="hms-panel" style={{ marginBottom: 16 }}>
+        <form
+          onSubmit={submit}
+          noValidate
+          className={`hms-panel doc-upload-card${dragging ? ' is-dragging' : ''}`}
+          style={{ marginBottom: 16 }}
+          onDragOver={event => { event.preventDefault(); setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={handleDrop}
+        >
           <div className="hms-panel-body">
-            <h4 style={{ margin: '0 0 12px' }}>Upload a document</h4>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+              <h4 style={{ margin: 0 }}>Upload document</h4>
+              {mayManageCategories && !onlyCategories && (
+                <button type="button" className="hms-btn small ghost" onClick={() => setDialog({ kind: 'categories' })}>
+                  + Add / Remove categories
+                </button>
+              )}
+            </div>
             {error && <div className="hms-error" role="alert">{error}</div>}
 
             <div className="hms-form-grid">
@@ -532,21 +882,31 @@ export default function DocumentsPanel({ patientId, admissionId, claimId, patien
                 </select>
               </Field>
               {patientLevel && (admissions.data || []).length > 0 && (
-                <Field label="Link to an admission (optional)">
+                <Field label="Admission (optional)">
                   <select value={admissionLink} onChange={event => setAdmissionLink(event.target.value)}>
                     <option value="">Not linked to an admission</option>
                     {(admissions.data || []).map(item => <option key={item.id} value={item.id}>{item.admissionNumber} · {formatDateTime(item.admittedAt)}{item.dischargedAt ? '' : ' · current'}</option>)}
                   </select>
                 </Field>
               )}
-              <Field label="Description (applies to every file)" wide><input value={form.description} maxLength={1000} onChange={event => setForm({ ...form, description: event.target.value })} /></Field>
+              <Field label="Notes (optional)" wide={!patientLevel || (admissions.data || []).length === 0}>
+                <input value={form.description} maxLength={1000} placeholder="Optional note for this upload" onChange={event => setForm({ ...form, description: event.target.value })} />
+              </Field>
             </div>
 
-            <div className="hms-inline-form" style={{ marginTop: 12 }}>
-              <button type="button" className="hms-btn ghost" onClick={() => fileInput.current.click()}>Choose files…</button>
-              <button type="button" className="hms-btn ghost" onClick={() => cameraInput.current.click()}>Take photo of a page</button>
-              <input ref={fileInput} type="file" accept={ACCEPT} multiple onChange={choose} hidden />
-              <input ref={cameraInput} type="file" accept="image/jpeg,image/png" capture="environment" onChange={takePage} hidden />
+            <div className="doc-dropzone">
+              <div className="hms-inline-form">
+                <button type="button" className="hms-btn ghost" onClick={() => fileInput.current.click()}>Choose files…</button>
+                <button type="button" className="hms-btn ghost" onClick={() => setDialog({ kind: 'camera' })}>Take photo</button>
+                <span className="hms-muted" style={{ fontSize: 13 }}>or drop PDF, JPG or PNG files here (up to {formatBytes(MAX_BYTES)} each)</span>
+                <input ref={fileInput} type="file" accept={ACCEPT} multiple onChange={choose} hidden />
+                <input ref={cameraInput} type="file" accept="image/jpeg,image/png" capture="environment" onChange={takePage} hidden />
+              </div>
+              {queue.length > 0 && (
+                <button type="submit" className="hms-btn primary" disabled={busy}>
+                  {busy ? 'Uploading…' : queue.length > 1 ? `Upload ${queue.length} files` : 'Upload'}
+                </button>
+              )}
             </div>
 
             {pages.length > 0 && (
@@ -566,7 +926,7 @@ export default function DocumentsPanel({ patientId, admissionId, claimId, patien
                   ))}
                 </div>
                 <div className="hms-inline-form">
-                  <button type="button" className="hms-btn small" disabled={busy} onClick={() => cameraInput.current.click()}>Add another page</button>
+                  <button type="button" className="hms-btn small" disabled={busy} onClick={() => setDialog({ kind: 'camera' })}>Add another page</button>
                   <button type="button" className="hms-btn small primary" disabled={busy} onClick={combinePages}>Combine into one PDF</button>
                   <button type="button" className="hms-btn small ghost" disabled={busy} onClick={pagesAsImages}>Keep as separate images</button>
                   <button type="button" className="hms-btn small ghost" disabled={busy} onClick={clearPages}>Discard pages</button>
@@ -592,28 +952,42 @@ export default function DocumentsPanel({ patientId, admissionId, claimId, patien
                 ))}
               </ul>
             )}
-
-            <div className="hms-inline-form" style={{ marginTop: 12 }}>
-              <button type="submit" className="hms-btn primary" disabled={busy || queue.length === 0}>{busy ? 'Working…' : queue.length > 1 ? `Upload ${queue.length} files` : 'Upload'}</button>
-            </div>
-            <p className="hms-muted" style={{ margin: '10px 0 0', fontSize: 13 }}>PDF, JPG, JPEG or PNG, up to {formatBytes(MAX_BYTES)} each and {MAX_FILES} files at a time. Files are stored privately on the hospital server.</p>
           </div>
         </form>
       )}
 
-      {mayRead && patientLevel && summary.data?.data?.types?.length > 0 && (
-        <RecordChecklist
-          summary={{ data: summary.data.data }}
-          group={group}
-          onPick={key => { setGroup(key); setCategory(''); setPage(1); }}
-          onAdd={type => {
-            setForm(previous => ({ ...previous, category: type.uploadCategories[0] }));
-            uploadSection.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          }}
-          onOpenTab={onOpenTab}
-          canBilling={can('billing:read')}
-          mayUpload={mayUpload}
-        />
+      {mayRead && patientLevel && summaryCategories.length > 0 && (
+        <div className="doc-sections-bar" role="region" aria-label="Document categories">
+          <button
+            type="button"
+            className={`doc-section-pill${category === '' ? ' is-active' : ''}`}
+            onClick={() => { setCategory(''); setPage(1); }}
+          >
+            <span>All documents</span>
+            <b>{summaryTotal}</b>
+          </button>
+          {summaryCategories.map(item => {
+            const active = category === item.key;
+
+            return (
+              <button
+                key={item.key}
+                type="button"
+                className={`doc-section-pill${active ? ' is-active' : ''}`}
+                onClick={() => {
+                  const next = active ? '' : item.key;
+
+                  setCategory(next);
+                  if (next && item.canUpload) setForm(previous => ({ ...previous, category: next }));
+                  setPage(1);
+                }}
+              >
+                <span>{item.label}</span>
+                <b>{item.count}</b>
+              </button>
+            );
+          })}
+        </div>
       )}
       {summary.error && patientLevel && <ErrorBanner error={summary.error} onRetry={summary.reload} />}
 
@@ -621,16 +995,18 @@ export default function DocumentsPanel({ patientId, admissionId, claimId, patien
         <>
           <div className="hms-toolbar">
             <SearchBox value={search} onChange={value => { setSearch(value); setPage(1); }} placeholder="Search name, file or description" />
-            <select className="hms-input" style={{ width: 'auto' }} value={category} onChange={event => { setCategory(event.target.value); setPage(1); }} aria-label="Filter by category">
-              <option value="">All categories</option>
-              {allCategories.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
-            </select>
+            {(!patientLevel || summaryCategories.length === 0) && (
+              <select className="hms-input" style={{ width: 'auto' }} value={category} onChange={event => { setCategory(event.target.value); setPage(1); }} aria-label="Filter by category">
+                <option value="">All categories</option>
+                {allCategories.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+              </select>
+            )}
           </div>
 
           <ErrorBanner error={list.error} onRetry={list.reload} />
 
           {list.loading && !list.data ? <Spinner /> : rows.length === 0 && !list.error ? (
-            <EmptyState title={query || category || group ? 'No documents match' : 'No documents uploaded yet'} hint={mayUpload && !query && !category && !group ? 'Use the form above to add the first one.' : undefined} />
+            <EmptyState title={query || category ? 'No documents match' : 'No documents uploaded yet'} hint={mayUpload && !query && !category ? 'Choose a file or take a photo above to upload.' : undefined} />
           ) : (
             <div className="hms-table-wrap">
               <table className="hms-table">
@@ -665,6 +1041,27 @@ export default function DocumentsPanel({ patientId, admissionId, claimId, patien
         </>
       )}
 
+      {dialog?.kind === 'categories' && (
+        <ManageCategoriesModal
+          mayManage={mayManageCategories}
+          onSelectCategory={key => setForm(previous => ({ ...previous, category: key }))}
+          onChanged={() => {
+            setCategory('');
+            setPage(1);
+            setVersion(value => value + 1);
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === 'camera' && (
+        <CameraCaptureModal
+          categoryLabel={allCategories.find(item => item.value === form.category)?.label}
+          onUploadNow={uploadCameraPhoto}
+          onAddPage={addCapturedPage}
+          onFallbackFile={() => cameraInput.current?.click()}
+          onClose={() => setDialog(null)}
+        />
+      )}
       {dialog?.kind === 'preview' && <PreviewModal doc={dialog.doc} onClose={() => { setDialog(null); list.reload(); }} />}
       {dialog?.kind === 'history' && <HistoryModal doc={dialog.doc} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'replace' && <ReplaceModal doc={dialog.doc} onClose={() => setDialog(null)} onDone={() => { setDialog(null); setVersion(value => value + 1); }} />}

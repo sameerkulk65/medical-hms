@@ -4,11 +4,40 @@ import { useAuth } from '../auth/AuthContext';
 import { useAsync, useDebounced, formatDateTime, fullName, titleCase, toLocalInput } from '../hooks';
 import { Badge, EmptyState, ErrorBanner, Field, Modal, PageHeader, Pagination, Panel, SearchBox, Spinner, useFeedback } from '../components/ui';
 import PatientPicker from '../components/PatientPicker';
+import { PrescriptionSheet } from '../components/RecordSheets';
+import { usePrintedDocs } from '../utils/printedDocs';
 
-const TYPES = ['CONSULTATION', 'FOLLOW_UP', 'PROCEDURE', 'TELECONSULTATION'];
+export function buildAppointmentPrescription(payload) {
+  const appt = payload?.appointment || payload;
+  const rx = payload?.prescription || null;
+  const docEmployee = appt?.doctor?.employee;
+  const doctorName = rx?.doctorName || (docEmployee ? `Dr. ${docEmployee.firstName} ${docEmployee.lastName}` : 'Consulting Physician');
+
+  return {
+    id: rx?.id || null,
+    appointmentId: appt.id,
+    appointmentNumber: appt.appointmentNumber,
+    prescriptionNumber: rx?.prescriptionNumber || null,
+    issuedAt: rx?.issuedAt || appt.scheduledStart,
+    scheduledStart: appt.scheduledStart,
+    status: rx?.status || 'ACTIVE',
+    patient: appt.patient,
+    doctorName,
+    doctorSpecialization: appt?.doctor?.specialization || null,
+    doctorRegNo: rx?.doctorRegNo || appt?.doctor?.medicalRegistrationNumber || null,
+    chiefComplaints: appt.reason || null,
+    diagnosis: rx?.diagnosis || null,
+    notes: rx?.notes || null,
+    followUpDate: rx?.followUpDate || null,
+    vitals: payload?.vitals || null,
+    items: rx?.items || []
+  };
+}
+
+export const TYPES = ['CONSULTATION', 'FOLLOW_UP', 'PROCEDURE', 'TELECONSULTATION'];
 const STATUSES = ['SCHEDULED', 'CHECKED_IN', 'IN_CONSULTATION', 'COMPLETED', 'CANCELLED', 'NO_SHOW', 'RESCHEDULED'];
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const DURATIONS = [15, 20, 30, 45, 60];
+export const DURATIONS = [15, 20, 30, 45, 60];
 
 // Next status choices for a booking, as the backend allows them.
 const NEXT = {
@@ -17,7 +46,7 @@ const NEXT = {
   IN_CONSULTATION: [['COMPLETED', 'Complete']]
 };
 
-function defaultStart() {
+export function defaultStart() {
   const date = new Date(Date.now() + 60 * 60 * 1000);
 
   date.setMinutes(Math.ceil(date.getMinutes() / 15) * 15, 0, 0);
@@ -25,9 +54,9 @@ function defaultStart() {
   return toLocalInput(date);
 }
 
-const endFrom = (start, minutes) => new Date(new Date(start).getTime() + minutes * 60000).toISOString();
+export const endFrom = (start, minutes) => new Date(new Date(start).getTime() + minutes * 60000).toISOString();
 
-function availabilityText(doctor, start) {
+export function availabilityText(doctor, start) {
   const schedules = doctor?.schedules || [];
 
   if (!schedules.length) return 'No weekly availability has been set for this doctor.';
@@ -231,6 +260,9 @@ export function AppointmentTable({ rows, onChanged, compact }) {
   const { can } = useAuth();
   const { toast } = useFeedback();
   const [dialog, setDialog] = useState(null);
+  const [printData, setPrintData] = useState(null);
+  const [loadingRx, setLoadingRx] = useState(null);
+  const { isPrinted } = usePrintedDocs(rows.map(item => `appointment-rx:${item.id}`));
 
   async function setStatus(item, status) {
     try {
@@ -240,6 +272,19 @@ export function AppointmentTable({ rows, onChanged, compact }) {
       onChanged();
     } catch (err) {
       toast.error(err);
+    }
+  }
+
+  async function openPrescription(item) {
+    setLoadingRx(item.id);
+
+    try {
+      const res = await api(`/appointments/${item.id}/prescription-sheet`);
+      setPrintData(buildAppointmentPrescription(res.data));
+    } catch (err) {
+      toast.error(err);
+    } finally {
+      setLoadingRx(null);
     }
   }
 
@@ -253,38 +298,55 @@ export function AppointmentTable({ rows, onChanged, compact }) {
             <tr><th>Appointment</th><th>When</th>{!compact && <th>Patient</th>}<th>Doctor</th><th>Type</th><th>Status</th><th /></tr>
           </thead>
           <tbody>
-            {rows.map(item => (
-              <tr key={item.id}>
-                <td>{item.appointmentNumber}</td>
-                <td>{formatDateTime(item.scheduledStart)}</td>
-                {!compact && <td>{fullName(item.patient)}</td>}
-                <td>Dr. {fullName(item.doctor?.employee)}</td>
-                <td>{titleCase(item.type)}</td>
-                <td><Badge value={item.status} /></td>
-                <td className="actions">
-                  {can('appointments:update_status') && (NEXT[item.status] || []).map(([status, label]) => (
-                    <button key={status} type="button" className="hms-btn small ghost" onClick={() => setStatus(item, status)}>{label}</button>
-                  ))}{' '}
-                  {can('appointments:change') && !closed.includes(item.status) && (
-                    <>
-                      <button type="button" className="hms-btn small ghost" onClick={() => setDialog({ kind: 'reschedule', item })}>Reschedule</button>{' '}
-                      <button type="button" className="hms-btn small danger-ghost" onClick={() => setDialog({ kind: 'cancel', item })}>Cancel</button>
-                    </>
-                  )}
-                </td>
-              </tr>
-            ))}
+            {rows.map(item => {
+              const rxPrinted = isPrinted(`appointment-rx:${item.id}`);
+
+              return (
+                <tr key={item.id}>
+                  <td>{item.appointmentNumber}</td>
+                  <td>{formatDateTime(item.scheduledStart)}</td>
+                  {!compact && <td>{fullName(item.patient)}</td>}
+                  <td>Dr. {fullName(item.doctor?.employee)}</td>
+                  <td>{titleCase(item.type)}</td>
+                  <td><Badge value={item.status} /></td>
+                  <td className="actions">
+                    {item.status !== 'CANCELLED' && (
+                      <>
+                        <button
+                          type="button"
+                          className="hms-btn small ghost"
+                          disabled={loadingRx === item.id}
+                          onClick={() => openPrescription(item)}
+                        >
+                          {loadingRx === item.id ? 'Loading…' : rxPrinted ? 'Print prescription (Printed)' : 'Print prescription'}
+                        </button>{' '}
+                      </>
+                    )}
+                    {can('appointments:update_status') && (NEXT[item.status] || []).map(([status, label]) => (
+                      <button key={status} type="button" className="hms-btn small ghost" onClick={() => setStatus(item, status)}>{label}</button>
+                    ))}{' '}
+                    {can('appointments:change') && !closed.includes(item.status) && (
+                      <>
+                        <button type="button" className="hms-btn small ghost" onClick={() => setDialog({ kind: 'reschedule', item })}>Reschedule</button>{' '}
+                        <button type="button" className="hms-btn small danger-ghost" onClick={() => setDialog({ kind: 'cancel', item })}>Cancel</button>
+                      </>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
 
       {dialog?.kind === 'reschedule' && <RescheduleModal appointment={dialog.item} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); onChanged(); }} />}
       {dialog?.kind === 'cancel' && <CancelModal appointment={dialog.item} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); onChanged(); }} />}
+      {printData && <PrescriptionSheet prescription={printData} onClose={() => setPrintData(null)} />}
     </>
   );
 }
 
-export default function Appointments() {
+export function AppointmentsPanel({ externalBooking, onExternalBookingClose }) {
   const { can } = useAuth();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
@@ -292,6 +354,7 @@ export default function Appointments() {
   const [to, setTo] = useState('');
   const [page, setPage] = useState(1);
   const [booking, setBooking] = useState(false);
+  const [printRx, setPrintRx] = useState(null);
   const query = useDebounced(search);
 
   const list = useAsync(
@@ -307,15 +370,10 @@ export default function Appointments() {
 
   const rows = list.data?.data || [];
   const filtered = Boolean(query || status || from || to);
+  const showBooking = booking || Boolean(externalBooking);
 
   return (
     <>
-      <PageHeader
-        title="Appointments"
-        subtitle="Book, reschedule, cancel and track appointments"
-        actions={can('appointments:book') && <button type="button" className="hms-btn primary" onClick={() => setBooking(true)}>+ Book appointment</button>}
-      />
-
       <Panel flush>
         <div className="hms-panel-body">
           <div className="hms-toolbar">
@@ -344,7 +402,38 @@ export default function Appointments() {
         <Pagination pagination={list.data?.pagination} onPage={setPage} />
       </Panel>
 
-      {booking && <AppointmentFormModal onClose={() => setBooking(false)} onSaved={() => { setBooking(false); list.reload(); }} />}
+      {showBooking && (
+        <AppointmentFormModal
+          onClose={() => {
+            setBooking(false);
+            if (onExternalBookingClose) onExternalBookingClose();
+          }}
+          onSaved={created => {
+            setBooking(false);
+            if (onExternalBookingClose) onExternalBookingClose();
+            list.reload();
+            if (created?.id) setPrintRx(buildAppointmentPrescription(created));
+          }}
+        />
+      )}
+      {printRx && <PrescriptionSheet prescription={printRx} onClose={() => setPrintRx(null)} />}
+    </>
+  );
+}
+
+export default function Appointments() {
+  const { can } = useAuth();
+  const [booking, setBooking] = useState(false);
+
+  return (
+    <>
+      <PageHeader
+        title="Appointments"
+        subtitle="Book, reschedule, cancel and track appointments"
+        actions={can('appointments:book') && <button type="button" className="hms-btn primary" onClick={() => setBooking(true)}>+ Book appointment</button>}
+      />
+
+      <AppointmentsPanel externalBooking={booking} onExternalBookingClose={() => setBooking(false)} />
     </>
   );
 }

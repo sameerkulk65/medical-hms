@@ -13,7 +13,7 @@ const TRIGGERS = [
     'trg_no_delete_preauthorizations', 'trg_no_delete_verifications', 'trg_no_delete_settlements',
     'trg_audit_no_update', 'trg_audit_no_delete', 'trg_doc_access_no_update', 'trg_doc_access_no_delete',
     'trg_claim_events_no_update', 'trg_claim_events_no_delete', 'trg_preauth_events_no_update', 'trg_preauth_events_no_delete',
-    'trg_no_delete_critical_flags', 'trg_no_delete_sms', 'trg_critical_no_reopen', 'trg_critical_identity',
+    'trg_no_delete_critical_flags', 'trg_no_delete_sms', 'trg_no_delete_whatsapp', 'trg_critical_no_reopen', 'trg_critical_identity',
     'trg_docversion_identity', 'trg_docversion_no_unsupersede'
 ];
 
@@ -27,7 +27,7 @@ const CHECK_CONSTRAINTS = [
     'ck_rx_item_positive', 'ck_appt_time_order', 'ck_leave_dates', 'ck_schedule_day', 'ck_rating_range', 'ck_resigned_has_departure',
     'ck_departure_after_joining', 'ck_po_item_one_target', 'ck_stock_one_target', 'ck_line_max_one_source', 'ck_doc_size', 'ck_claim_amounts',
     'ck_preauth_amounts', 'ck_settlement_positive', 'ck_policy_amounts', 'ck_policy_dates', 'ck_reset_token_expiry',
-    'ck_critical_resolution', 'ck_sms_attempts', 'ck_doc_version'
+    'ck_critical_resolution', 'ck_sms_attempts', 'ck_whatsapp_attempts', 'ck_doc_version'
 ];
 
 // Which of the protections are missing from the connected database. Read-only.

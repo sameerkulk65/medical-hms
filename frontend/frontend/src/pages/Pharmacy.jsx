@@ -5,8 +5,10 @@ import { useAsync, useDebounced, formatDate, formatDateTime, formatMoney, fullNa
 import { Badge, EmptyState, ErrorBanner, Field, Modal, PageHeader, Pagination, Panel, SearchBox, Spinner, StatCard, Tabs, useFeedback } from '../components/ui';
 import PatientPicker from '../components/PatientPicker';
 import { PrescriptionSheet } from '../components/RecordSheets';
+import { usePrintedDocs } from '../utils/printedDocs';
 
 const FORMS = ['TABLET', 'CAPSULE', 'SYRUP', 'INJECTION', 'OINTMENT', 'DROPS', 'INHALER', 'IV_FLUID', 'OTHER'];
+const PACK_UNITS = ['Strip', 'Bundle', 'Box', 'Carton', 'Pack', 'Unit'];
 // The four categories the hospital starts with. Missing ones are offered as one-click buttons in the medicine form;
 // nothing is created until someone presses a button.
 const DEFAULT_CATEGORIES = ['General Medicines', 'Surgical Medicines and Supplies', 'Cardiac Medicines', 'Diabetes Medicines'];
@@ -14,19 +16,146 @@ const RX_STATUS = ['ISSUED', 'PARTIALLY_DISPENSED', 'DISPENSED', 'CANCELLED'];
 
 const medicineLabel = item => [item.name, item.strength, titleCase(item.form)].filter(Boolean).join(' · ');
 
+function defaultPackUnitForForm(form) {
+  if (form === 'TABLET' || form === 'CAPSULE') return 'Strip';
+  if (['SYRUP', 'DROPS', 'INJECTION', 'IV_FLUID'].includes(form)) return 'Box';
+  return 'Pack';
+}
+
+function packPresetsForForm(form) {
+  if (form === 'TABLET' || form === 'CAPSULE') return [1, 10, 15, 20, 30];
+  if (['SYRUP', 'DROPS', 'INJECTION', 'IV_FLUID'].includes(form)) return [1, 6, 10, 12, 24];
+  return [1, 5, 10, 12, 20];
+}
+
+function formatPackSummary(stock, packSize, packUnit) {
+  const size = Math.max(1, Number(packSize) || 1);
+  const qty = Number(stock) || 0;
+  if (size <= 1) return null;
+  const full = Math.floor(qty / size);
+  const loose = qty % size;
+  const unit = (packUnit || 'Bundle').toLowerCase();
+  const plural = full === 1 ? unit : `${unit}${unit.endsWith('x') ? 'es' : 's'}`;
+  return loose > 0 ? `${full} ${plural} × ${size} + ${loose} loose` : `${full} ${plural} × ${size}`;
+}
+
+function CategoryModal({ categories, onClose, onCreated }) {
+  const { toast } = useFeedback();
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function save(preset) {
+    const label = typeof preset === 'string' ? preset : name;
+    if (!label.trim()) return setError('Enter a category name.');
+
+    setError('');
+    setBusy(true);
+
+    try {
+      const res = await api('/pharmacy/categories', { method: 'POST', body: { name: label.trim() } });
+      toast.success(res.message || 'Category added.');
+      onCreated(res.data);
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const missingDefaults = DEFAULT_CATEGORIES.filter(item => !(categories || []).some(cat => cat.name === item));
+
+  return (
+    <Modal title="Add medicine category" onClose={onClose} size="small">
+      <form onSubmit={event => { event.preventDefault(); save(); }} noValidate>
+        {error && <div className="hms-error" role="alert">{error}</div>}
+        <Field label="Category name *">
+          <input value={name} onChange={event => setName(event.target.value)} placeholder="e.g. Antibiotics, Pediatric Syrups" maxLength={80} autoFocus />
+        </Field>
+        {missingDefaults.length > 0 && (
+          <div style={{ marginTop: 12 }}>
+            <small className="hms-muted" style={{ display: 'block', marginBottom: 6 }}>Quick add hospital categories</small>
+            <div className="hms-inline-form">
+              {missingDefaults.map(item => (
+                <button key={item} type="button" className="hms-btn small ghost" disabled={busy} onClick={() => save(item)}>+ {item}</button>
+              ))}
+            </div>
+          </div>
+        )}
+        {(categories || []).length > 0 && (
+          <div style={{ marginTop: 14 }}>
+            <small className="hms-muted" style={{ display: 'block', marginBottom: 6 }}>Existing categories ({categories.length})</small>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {categories.map(cat => <Badge key={cat.id} value="NEUTRAL" label={cat.name} />)}
+            </div>
+          </div>
+        )}
+        <div className="hms-modal-actions">
+          <button type="button" className="hms-btn ghost" onClick={onClose}>Cancel</button>
+          <button type="submit" className="hms-btn primary" disabled={busy}>{busy ? 'Adding…' : 'Add category'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 function MedicineModal({ medicine, onClose, onSaved }) {
   const { toast } = useFeedback();
   const categories = useAsync(() => api('/pharmacy/categories').then(res => res.data), []);
+  const initialForm = medicine?.form || 'TABLET';
+  const initialPackSize = Math.max(1, Number(medicine?.packSize) || 1);
   const [form, setForm] = useState({
     name: medicine?.name || '', genericName: medicine?.genericName || '', strength: medicine?.strength || '',
-    form: medicine?.form || 'TABLET', categoryId: medicine?.category?.id || '', manufacturer: medicine?.manufacturer || '',
-    sellingPrice: medicine ? String(medicine.sellingPrice) : '0', reorderLevel: medicine?.reorderLevel ?? ''
+    form: initialForm, categoryId: medicine?.category?.id || '', manufacturer: medicine?.manufacturer || '',
+    sellingPrice: medicine ? String(medicine.sellingPrice) : '0',
+    packSize: String(initialPackSize),
+    packUnit: medicine?.packUnit || (initialPackSize > 1 ? defaultPackUnitForForm(initialForm) : defaultPackUnitForForm(initialForm)),
+    reorderLevel: medicine?.reorderLevel ?? ''
   });
+  const [priceMode, setPriceMode] = useState('UNIT');
+  const [bundlePriceInput, setBundlePriceInput] = useState(() =>
+    medicine ? String(Math.round(Number(medicine.sellingPrice || 0) * initialPackSize * 100) / 100) : '0'
+  );
+  const [showNewCat, setShowNewCat] = useState(false);
   const [newCategory, setNewCategory] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const set = key => event => setForm(previous => ({ ...previous, [key]: event.target.value }));
+  const numericPackSize = Math.max(1, Number.parseInt(form.packSize, 10) || 1);
+  const unitPriceValue = priceMode === 'BUNDLE'
+    ? (Number(bundlePriceInput || 0) / numericPackSize)
+    : Number(form.sellingPrice || 0);
+  const roundedUnitPrice = Number.isFinite(unitPriceValue) ? Math.round(unitPriceValue * 100) / 100 : 0;
+  const presets = packPresetsForForm(form.form);
+
+  function handleFormChange(event) {
+    const nextForm = event.target.value;
+    setForm(previous => ({
+      ...previous,
+      form: nextForm,
+      ...(!medicine && (Number(previous.packSize) || 1) === 1 ? { packUnit: defaultPackUnitForForm(nextForm) } : {})
+    }));
+  }
+
+  function handlePackSizeChange(nextSizeValue) {
+    const clean = nextSizeValue === '' ? '' : String(Math.max(1, Number.parseInt(nextSizeValue, 10) || 1));
+    const parsedSize = Math.max(1, Number.parseInt(clean, 10) || 1);
+    setForm(previous => ({ ...previous, packSize: clean }));
+    if (priceMode === 'UNIT') {
+      setBundlePriceInput(String(Math.round(Number(form.sellingPrice || 0) * parsedSize * 100) / 100));
+    }
+    if (parsedSize === 1 && priceMode === 'BUNDLE') setPriceMode('UNIT');
+  }
+
+  function handlePriceModeSwitch(nextMode) {
+    if (nextMode === 'BUNDLE') {
+      setBundlePriceInput(String(Math.round(Number(form.sellingPrice || 0) * numericPackSize * 100) / 100));
+    } else {
+      setForm(previous => ({ ...previous, sellingPrice: String(roundedUnitPrice) }));
+    }
+    setPriceMode(nextMode);
+  }
 
   async function addCategory(preset) {
     const name = typeof preset === 'string' ? preset : newCategory;
@@ -38,6 +167,7 @@ function MedicineModal({ medicine, onClose, onSaved }) {
 
       setForm(previous => ({ ...previous, categoryId: res.data.id }));
       setNewCategory('');
+      setShowNewCat(false);
       categories.reload();
     } catch (err) {
       setError(describeError(err));
@@ -49,23 +179,34 @@ function MedicineModal({ medicine, onClose, onSaved }) {
     setError('');
 
     if (!form.name.trim()) return setError('Medicine name is required.');
-    if (Number(form.sellingPrice) < 0 || Number.isNaN(Number(form.sellingPrice))) return setError('Enter a valid selling price.');
+    if (!(numericPackSize >= 1)) return setError('Bundle quantity must be at least 1.');
+    if (roundedUnitPrice < 0 || Number.isNaN(roundedUnitPrice)) return setError('Enter a valid selling price.');
 
-    const body = {
-      name: form.name.trim(), genericName: form.genericName.trim(), strength: form.strength.trim(), form: form.form,
-      categoryId: form.categoryId || null, manufacturer: form.manufacturer.trim(), sellingPrice: Number(form.sellingPrice),
-      reorderLevel: form.reorderLevel === '' ? null : Number(form.reorderLevel)
-    };
+    let resolvedCategoryId = form.categoryId || null;
 
     setBusy(true);
 
     try {
+      if (!resolvedCategoryId && newCategory.trim()) {
+        const catRes = await api('/pharmacy/categories', { method: 'POST', body: { name: newCategory.trim() } });
+        resolvedCategoryId = catRes.data?.id || null;
+      }
+
+      const body = {
+        name: form.name.trim(), genericName: form.genericName.trim(), strength: form.strength.trim(), form: form.form,
+        categoryId: resolvedCategoryId, manufacturer: form.manufacturer.trim(),
+        sellingPrice: roundedUnitPrice,
+        packSize: numericPackSize,
+        packUnit: numericPackSize === 1 ? 'Unit' : (form.packUnit || defaultPackUnitForForm(form.form)),
+        reorderLevel: form.reorderLevel === '' ? null : Number(form.reorderLevel)
+      };
+
       const res = medicine
         ? await api(`/pharmacy/medicines/${medicine.id}`, { method: 'PATCH', body })
         : await api('/pharmacy/medicines', { method: 'POST', body });
 
       toast.success(res.message);
-      onSaved();
+      onSaved(res.data);
     } catch (err) {
       setError(describeError(err));
     } finally {
@@ -80,30 +221,93 @@ function MedicineModal({ medicine, onClose, onSaved }) {
         <div className="hms-form-grid">
           <Field label="Name *"><input value={form.name} onChange={set('name')} maxLength={120} /></Field>
           <Field label="Generic name"><input value={form.genericName} onChange={set('genericName')} /></Field>
-          <Field label="Strength"><input value={form.strength} onChange={set('strength')} placeholder="500 mg" /></Field>
-          <Field label="Form"><select value={form.form} onChange={set('form')}>{FORMS.map(item => <option key={item} value={item}>{titleCase(item)}</option>)}</select></Field>
+          <Field label="Strength"><input value={form.strength} onChange={set('strength')} placeholder="500 mg or 100 ml" /></Field>
+          <Field label="Form"><select value={form.form} onChange={handleFormChange}>{FORMS.map(item => <option key={item} value={item}>{titleCase(item)}</option>)}</select></Field>
           <Field label="Category">
-            <select value={form.categoryId} onChange={set('categoryId')}>
+            <select
+              value={form.categoryId}
+              onChange={event => {
+                if (event.target.value === '__ADD_CATEGORY__') {
+                  setShowNewCat(true);
+                  return;
+                }
+                set('categoryId')(event);
+              }}
+            >
               <option value="">None</option>
               {(categories.data || []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              <option value="__ADD_CATEGORY__">+ Add category…</option>
             </select>
           </Field>
-          <Field label="New category">
-            <div className="hms-inline-form">
-              <input value={newCategory} onChange={event => setNewCategory(event.target.value)} placeholder="e.g. Antibiotics" />
-              <button type="button" className="hms-btn small ghost" onClick={() => addCategory()}>Add</button>
+          <Field label="Manufacturer"><input value={form.manufacturer} onChange={set('manufacturer')} /></Field>
+
+          {(showNewCat || DEFAULT_CATEGORIES.some(name => !(categories.data || []).some(item => item.name === name))) && (
+            <Field label={showNewCat ? 'New category *' : 'Add new category'} wide>
+              <div className="hms-inline-form">
+                <input value={newCategory} onChange={event => setNewCategory(event.target.value)} placeholder="e.g. Antibiotics" autoFocus={showNewCat} />
+                <button type="button" className="hms-btn small primary" onClick={() => addCategory()}>Add category</button>
+              </div>
+              {DEFAULT_CATEGORIES.filter(name => !(categories.data || []).some(item => item.name === name)).length > 0 && (
+                <div className="hms-inline-form" style={{ marginTop: 6 }}>
+                  {DEFAULT_CATEGORIES.filter(name => !(categories.data || []).some(item => item.name === name)).map(name => (
+                    <button key={name} type="button" className="hms-btn small ghost" onClick={() => addCategory(name)}>+ {name}</button>
+                  ))}
+                </div>
+              )}
+            </Field>
+          )}
+
+          <Field label="Bundle / Pack type" hint="How supplier packs this item (e.g. Strip, Box, Bundle)">
+            <select value={form.packUnit} onChange={set('packUnit')}>
+              {PACK_UNITS.map(unit => <option key={unit} value={unit}>{unit}</option>)}
+            </select>
+          </Field>
+          <Field
+            label={`Qty per ${(form.packUnit || 'Bundle').toLowerCase()} *`}
+            hint="Number of tablets / bottles inside 1 bundle (1 = loose single unit)"
+          >
+            <input type="number" min="1" max="10000" value={form.packSize} onChange={event => handlePackSizeChange(event.target.value)} />
+            <div className="hms-inline-form" style={{ marginTop: 6 }}>
+              {presets.map(count => (
+                <button
+                  key={count}
+                  type="button"
+                  className={`hms-btn small ${numericPackSize === count ? 'primary' : 'ghost'}`}
+                  onClick={() => handlePackSizeChange(String(count))}
+                >
+                  {count === 1 ? '1 (Single)' : `${count} / ${(form.packUnit || 'pack').toLowerCase()}`}
+                </button>
+              ))}
             </div>
-            {DEFAULT_CATEGORIES.filter(name => !(categories.data || []).some(item => item.name === name)).length > 0 && (
-              <div className="hms-inline-form" style={{ marginTop: 6 }}>
-                {DEFAULT_CATEGORIES.filter(name => !(categories.data || []).some(item => item.name === name)).map(name => (
-                  <button key={name} type="button" className="hms-btn small ghost" onClick={() => addCategory(name)}>+ {name}</button>
-                ))}
+          </Field>
+
+          <Field
+            label={priceMode === 'BUNDLE' ? `Selling price (per ${form.packUnit || 'Bundle'})` : 'Selling price (per single unit)'}
+            hint={numericPackSize > 1
+              ? `Saved as ${formatMoney(roundedUnitPrice)} / unit · ${formatMoney(roundedUnitPrice * numericPackSize)} / ${(form.packUnit || 'bundle').toLowerCase()} of ${numericPackSize}`
+              : undefined}
+          >
+            {numericPackSize > 1 && (
+              <div className="hms-inline-form" style={{ marginBottom: 6 }}>
+                <button type="button" className={`hms-btn small ${priceMode === 'UNIT' ? 'primary' : 'ghost'}`} onClick={() => handlePriceModeSwitch('UNIT')}>Per unit</button>
+                <button type="button" className={`hms-btn small ${priceMode === 'BUNDLE' ? 'primary' : 'ghost'}`} onClick={() => handlePriceModeSwitch('BUNDLE')}>Per {form.packUnit || 'Bundle'}</button>
               </div>
             )}
+            {priceMode === 'BUNDLE' ? (
+              <input type="number" min="0" step="0.01" value={bundlePriceInput} onChange={event => setBundlePriceInput(event.target.value)} />
+            ) : (
+              <input type="number" min="0" step="0.01" value={form.sellingPrice} onChange={set('sellingPrice')} />
+            )}
           </Field>
-          <Field label="Manufacturer"><input value={form.manufacturer} onChange={set('manufacturer')} /></Field>
-          <Field label="Selling price (per unit)"><input type="number" min="0" step="0.01" value={form.sellingPrice} onChange={set('sellingPrice')} /></Field>
-          <Field label="Reorder level" hint="Low-stock alert at or below this quantity"><input type="number" min="0" value={form.reorderLevel} onChange={set('reorderLevel')} /></Field>
+
+          <Field
+            label="Reorder level (units)"
+            hint={numericPackSize > 1 && form.reorderLevel !== '' && Number(form.reorderLevel) > 0
+              ? `Low-stock alert at ${form.reorderLevel} units (~${(Number(form.reorderLevel) / numericPackSize).toFixed(1)} ${(form.packUnit || 'bundle').toLowerCase()}s)`
+              : 'Low-stock alert at or below this quantity'}
+          >
+            <input type="number" min="0" value={form.reorderLevel} onChange={set('reorderLevel')} />
+          </Field>
         </div>
         <div className="hms-modal-actions">
           <button type="button" className="hms-btn ghost" onClick={onClose}>Cancel</button>
@@ -116,9 +320,15 @@ function MedicineModal({ medicine, onClose, onSaved }) {
 
 function StockModal({ medicine, mode, onClose, onSaved }) {
   const { toast } = useFeedback();
+  const medPackSize = Math.max(1, Number(medicine.packSize) || 1);
+  const packLabel = (medicine.packUnit || defaultPackUnitForForm(medicine.form)).toLowerCase();
+  const [entryMode, setEntryMode] = useState(medPackSize > 1 ? 'BUNDLE' : 'UNIT');
   const [batchNumber, setBatchNumber] = useState('');
   const [expiryDate, setExpiryDate] = useState('');
+  const [bundles, setBundles] = useState('');
+  const [unitsPerBundle, setUnitsPerBundle] = useState(String(medPackSize > 1 ? medPackSize : 10));
   const [quantity, setQuantity] = useState('');
+  const [purchasePriceMode, setPurchasePriceMode] = useState(medPackSize > 1 ? 'BUNDLE' : 'UNIT');
   const [purchasePrice, setPurchasePrice] = useState('0');
   const [batchId, setBatchId] = useState(medicine.batches[0]?.id || '');
   const [change, setChange] = useState('');
@@ -127,6 +337,13 @@ function StockModal({ medicine, mode, onClose, onSaved }) {
   const [error, setError] = useState('');
   const receiving = mode === 'receive';
 
+  const parsedBundles = Number(bundles) || 0;
+  const parsedPack = Math.max(1, Number(unitsPerBundle) || 1);
+  const calculatedUnits = entryMode === 'BUNDLE' ? parsedBundles * parsedPack : (Number(quantity) || 0);
+  const unitCostPreview = entryMode === 'BUNDLE' && purchasePriceMode === 'BUNDLE'
+    ? Math.round(((Number(purchasePrice || 0) / parsedPack)) * 100) / 100
+    : Number(purchasePrice || 0);
+
   async function submit(event) {
     event.preventDefault();
     setError('');
@@ -134,7 +351,12 @@ function StockModal({ medicine, mode, onClose, onSaved }) {
     if (receiving) {
       if (!batchNumber.trim()) return setError('Batch number is required.');
       if (!expiryDate || expiryDate <= new Date().toISOString().slice(0, 10)) return setError('Expiry date must be in the future.');
-      if (!(Number(quantity) >= 1)) return setError('Enter a quantity of at least 1.');
+      if (entryMode === 'BUNDLE') {
+        if (!Number.isInteger(Number(bundles)) || Number(bundles) < 1) return setError(`Enter number of ${packLabel}s (at least 1).`);
+        if (!Number.isInteger(Number(unitsPerBundle)) || Number(unitsPerBundle) < 1) return setError('Units per bundle must be at least 1.');
+      } else if (!Number.isInteger(Number(quantity)) || Number(quantity) < 1) {
+        return setError('Enter a quantity of at least 1.');
+      }
     } else {
       if (!batchId) return setError('Choose a batch.');
       if (!Number(change) || !Number.isInteger(Number(change))) return setError('Enter a whole number other than zero (negative to remove stock).');
@@ -144,8 +366,25 @@ function StockModal({ medicine, mode, onClose, onSaved }) {
     setBusy(true);
 
     try {
+      const receivePayload = entryMode === 'BUNDLE'
+        ? {
+            batchNumber: batchNumber.trim(),
+            expiryDate,
+            bundles: Number(bundles),
+            unitsPerBundle: Number(unitsPerBundle),
+            ...(purchasePriceMode === 'BUNDLE'
+              ? { pricePerBundle: Number(purchasePrice || 0) }
+              : { purchasePrice: Number(purchasePrice || 0) })
+          }
+        : {
+            batchNumber: batchNumber.trim(),
+            expiryDate,
+            quantity: Number(quantity),
+            purchasePrice: Number(purchasePrice || 0)
+          };
+
       const res = receiving
-        ? await api(`/pharmacy/medicines/${medicine.id}/stock`, { method: 'POST', body: { batchNumber: batchNumber.trim(), expiryDate, quantity: Number(quantity), purchasePrice: Number(purchasePrice || 0) } })
+        ? await api(`/pharmacy/medicines/${medicine.id}/stock`, { method: 'POST', body: receivePayload })
         : await api(`/pharmacy/medicines/${medicine.id}/adjust`, { method: 'POST', body: { batchId, quantityChange: Number(change), reason: reason.trim() } });
 
       toast.success(res.message);
@@ -164,17 +403,75 @@ function StockModal({ medicine, mode, onClose, onSaved }) {
         <div className="hms-form-grid">
           {receiving ? (
             <>
+              <Field label="Receive as" wide>
+                <div className="hms-inline-form">
+                  <button
+                    type="button"
+                    className={`hms-btn small ${entryMode === 'BUNDLE' ? 'primary' : 'ghost'}`}
+                    onClick={() => { setEntryMode('BUNDLE'); setPurchasePriceMode('BUNDLE'); }}
+                  >
+                    By {packLabel} / bundle
+                  </button>
+                  <button
+                    type="button"
+                    className={`hms-btn small ${entryMode === 'UNIT' ? 'primary' : 'ghost'}`}
+                    onClick={() => { setEntryMode('UNIT'); setPurchasePriceMode('UNIT'); }}
+                  >
+                    Loose units
+                  </button>
+                </div>
+              </Field>
               <Field label="Batch number *"><input value={batchNumber} onChange={event => setBatchNumber(event.target.value)} /></Field>
               <Field label="Expiry date *"><input type="date" value={expiryDate} onChange={event => setExpiryDate(event.target.value)} /></Field>
-              <Field label="Quantity *"><input type="number" min="1" value={quantity} onChange={event => setQuantity(event.target.value)} /></Field>
-              <Field label="Purchase price (per unit)"><input type="number" min="0" step="0.01" value={purchasePrice} onChange={event => setPurchasePrice(event.target.value)} /></Field>
+
+              {entryMode === 'BUNDLE' ? (
+                <>
+                  <Field label={`Number of ${packLabel}s *`}>
+                    <input type="number" min="1" value={bundles} onChange={event => setBundles(event.target.value)} placeholder="e.g. 5" />
+                  </Field>
+                  <Field label={`Qty inside 1 ${packLabel} *`}>
+                    <input type="number" min="1" max="10000" value={unitsPerBundle} onChange={event => setUnitsPerBundle(event.target.value)} />
+                    <div className="hms-inline-form" style={{ marginTop: 6 }}>
+                      {packPresetsForForm(medicine.form).filter(n => n > 1).map(n => (
+                        <button key={n} type="button" className={`hms-btn small ${parsedPack === n ? 'primary' : 'ghost'}`} onClick={() => setUnitsPerBundle(String(n))}>{n}</button>
+                      ))}
+                    </div>
+                  </Field>
+                  <div className="hms-note" style={{ gridColumn: '1 / -1' }}>
+                    Total stock to add: <strong>{calculatedUnits} units</strong> ({parsedBundles || 0} × {parsedPack})
+                  </div>
+                </>
+              ) : (
+                <Field label="Loose quantity (units) *"><input type="number" min="1" value={quantity} onChange={event => setQuantity(event.target.value)} /></Field>
+              )}
+
+              <Field
+                label={entryMode === 'BUNDLE' && purchasePriceMode === 'BUNDLE' ? `Purchase price (per ${packLabel})` : 'Purchase price (per unit)'}
+                hint={entryMode === 'BUNDLE' ? `Unit cost: ${formatMoney(unitCostPreview)} / unit` : undefined}
+                wide
+              >
+                {entryMode === 'BUNDLE' && (
+                  <div className="hms-inline-form" style={{ marginBottom: 6 }}>
+                    <button type="button" className={`hms-btn small ${purchasePriceMode === 'BUNDLE' ? 'primary' : 'ghost'}`} onClick={() => setPurchasePriceMode('BUNDLE')}>Per {packLabel}</button>
+                    <button type="button" className={`hms-btn small ${purchasePriceMode === 'UNIT' ? 'primary' : 'ghost'}`} onClick={() => setPurchasePriceMode('UNIT')}>Per unit</button>
+                  </div>
+                )}
+                <input type="number" min="0" step="0.01" value={purchasePrice} onChange={event => setPurchasePrice(event.target.value)} />
+              </Field>
             </>
           ) : (
             <>
               <Field label="Batch *" wide>
                 <select value={batchId} onChange={event => setBatchId(event.target.value)}>
                   {medicine.batches.length === 0 && <option value="">No batches with stock</option>}
-                  {medicine.batches.map(batch => <option key={batch.id} value={batch.id}>{batch.batchNumber} · {batch.quantity} units · exp {formatDate(batch.expiryDate)}{batch.expired ? ' (expired)' : ''}</option>)}
+                  {medicine.batches.map(batch => {
+                    const packText = formatPackSummary(batch.quantity, medicine.packSize, medicine.packUnit);
+                    return (
+                      <option key={batch.id} value={batch.id}>
+                        {batch.batchNumber} · {batch.quantity} units{packText ? ` (${packText})` : ''} · exp {formatDate(batch.expiryDate)}{batch.expired ? ' (expired)' : ''}
+                      </option>
+                    );
+                  })}
                 </select>
               </Field>
               <Field label="Change *" hint="Use a negative number to remove stock"><input type="number" value={change} onChange={event => setChange(event.target.value)} /></Field>
@@ -184,7 +481,7 @@ function StockModal({ medicine, mode, onClose, onSaved }) {
         </div>
         <div className="hms-modal-actions">
           <button type="button" className="hms-btn ghost" onClick={onClose}>Cancel</button>
-          <button type="submit" className="hms-btn primary" disabled={busy}>{busy ? 'Saving…' : receiving ? 'Receive' : 'Apply adjustment'}</button>
+          <button type="submit" className="hms-btn primary" disabled={busy}>{busy ? 'Saving…' : receiving ? `Receive${calculatedUnits > 0 ? ` (${calculatedUnits} units)` : ''}` : 'Apply adjustment'}</button>
         </div>
       </form>
     </Modal>
@@ -205,7 +502,24 @@ function MedicinesTab() {
   const list = useAsync(() => api('/pharmacy/medicines', { params: { page, limit: 15, search: query, status, categoryId } }), [page, query, status, categoryId]);
   const rows = list.data?.data || [];
   const manage = can('pharmacy:manage');
-  const refresh = () => { setDialog(null); list.reload(); summary.reload(); };
+  const refresh = () => {
+    setDialog(null);
+    categories.reload();
+    summary.reload();
+    setPage(1);
+    list.reload();
+  };
+
+  const onMedicineSaved = () => {
+    setDialog(null);
+    categories.reload();
+    summary.reload();
+    setSearch('');
+    setStatus('');
+    setCategoryId('');
+    setPage(1);
+    list.reload();
+  };
 
   return (
     <>
@@ -227,9 +541,23 @@ function MedicinesTab() {
               <option value="NEAR_EXPIRY">Expiring within 60 days</option>
               <option value="EXPIRED">Has expired stock</option>
             </select>
-            <select className="hms-input" style={{ width: 'auto' }} value={categoryId} onChange={event => { setCategoryId(event.target.value); setPage(1); }} aria-label="Category filter">
+            <select
+              className="hms-input"
+              style={{ width: 'auto' }}
+              value={categoryId}
+              onChange={event => {
+                if (event.target.value === '__ADD_CATEGORY__') {
+                  setDialog({ kind: 'category' });
+                  return;
+                }
+                setCategoryId(event.target.value);
+                setPage(1);
+              }}
+              aria-label="Category filter"
+            >
               <option value="">All categories</option>
               {(categories.data || []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              {manage && <option value="__ADD_CATEGORY__">+ Add category…</option>}
             </select>
             {manage && <button type="button" className="hms-btn primary" onClick={() => setDialog({ kind: 'medicine' })}>+ Add medicine</button>}
           </div>
@@ -243,30 +571,42 @@ function MedicinesTab() {
             <table className="hms-table">
               <thead><tr><th>Medicine</th><th>Category</th><th className="num">In stock</th><th>Level</th><th className="num">Min level</th><th>Nearest expiry</th><th className="num">Price</th><th /></tr></thead>
               <tbody>
-                {rows.map(item => (
-                  <tr key={item.id}>
-                    <td>
-                      <strong>{medicineLabel(item)}</strong>
-                      {item.genericName && <><br /><small className="hms-muted">{item.genericName}</small></>}
-                      {!item.isActive && <> <Badge value="INACTIVE" /></>}
-                    </td>
-                    <td>{item.category?.name || '—'}</td>
-                    <td className="num">{item.stock}{item.expiredQuantity > 0 && <><br /><small className="hms-muted">{item.expiredQuantity} expired</small></>}</td>
-                    <td><Badge value={item.stockStatus} /></td>
-                    <td className="num">{item.reorderLevel ?? '—'}</td>
-                    <td>{item.nearestExpiry ? formatDate(item.nearestExpiry) : '—'}{item.nearExpiryQuantity > 0 && <> <Badge value="NEAR_EXPIRY" label="Near expiry" /></>}</td>
-                    <td className="num">{formatMoney(item.sellingPrice)}</td>
-                    <td className="actions">
-                      {manage && (
-                        <>
-                          <button type="button" className="hms-btn small ghost" onClick={() => setDialog({ kind: 'receive', item })}>Receive</button>{' '}
-                          <button type="button" className="hms-btn small ghost" onClick={() => setDialog({ kind: 'adjust', item })}>Adjust</button>{' '}
-                          <button type="button" className="hms-btn small ghost" onClick={() => setDialog({ kind: 'medicine', item })}>Edit</button>
-                        </>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {rows.map(item => {
+                  const packSummary = formatPackSummary(item.stock, item.packSize, item.packUnit);
+                  const hasBundle = (item.packSize || 1) > 1;
+                  return (
+                    <tr key={item.id}>
+                      <td>
+                        <strong>{medicineLabel(item)}</strong>
+                        {hasBundle && <> <Badge value="INFO" label={`${item.packSize} / ${(item.packUnit || 'Bundle').toLowerCase()}`} /></>}
+                        {item.genericName && <><br /><small className="hms-muted">{item.genericName}</small></>}
+                        {!item.isActive && <> <Badge value="INACTIVE" /></>}
+                      </td>
+                      <td>{item.category?.name || '—'}</td>
+                      <td className="num">
+                        {item.stock}
+                        {packSummary && <><br /><small className="hms-muted">{packSummary}</small></>}
+                        {item.expiredQuantity > 0 && <><br /><small className="hms-muted">{item.expiredQuantity} expired</small></>}
+                      </td>
+                      <td><Badge value={item.stockStatus} /></td>
+                      <td className="num">{item.reorderLevel ?? '—'}</td>
+                      <td>{item.nearestExpiry ? formatDate(item.nearestExpiry) : '—'}{item.nearExpiryQuantity > 0 && <> <Badge value="NEAR_EXPIRY" label="Near expiry" /></>}</td>
+                      <td className="num">
+                        {formatMoney(item.sellingPrice)}
+                        {hasBundle && <><br /><small className="hms-muted">{formatMoney(item.bundleSellingPrice)} / {(item.packUnit || 'bundle').toLowerCase()}</small></>}
+                      </td>
+                      <td className="actions">
+                        {manage && (
+                          <>
+                            <button type="button" className="hms-btn small ghost" onClick={() => setDialog({ kind: 'receive', item })}>Receive</button>{' '}
+                            <button type="button" className="hms-btn small ghost" onClick={() => setDialog({ kind: 'adjust', item })}>Adjust</button>{' '}
+                            <button type="button" className="hms-btn small ghost" onClick={() => setDialog({ kind: 'medicine', item })}>Edit</button>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -274,7 +614,21 @@ function MedicinesTab() {
         <Pagination pagination={list.data?.pagination} onPage={setPage} />
       </Panel>
 
-      {dialog?.kind === 'medicine' && <MedicineModal medicine={dialog.item} onClose={() => setDialog(null)} onSaved={refresh} />}
+      {dialog?.kind === 'category' && (
+        <CategoryModal
+          categories={categories.data || []}
+          onClose={() => setDialog(null)}
+          onCreated={created => {
+            setDialog(null);
+            categories.reload();
+            if (created?.id) {
+              setCategoryId(created.id);
+              setPage(1);
+            }
+          }}
+        />
+      )}
+      {dialog?.kind === 'medicine' && <MedicineModal medicine={dialog.item} onClose={() => { setDialog(null); categories.reload(); }} onSaved={onMedicineSaved} />}
       {dialog?.kind === 'receive' && <StockModal medicine={dialog.item} mode="receive" onClose={() => setDialog(null)} onSaved={refresh} />}
       {dialog?.kind === 'adjust' && <StockModal medicine={dialog.item} mode="adjust" onClose={() => setDialog(null)} onSaved={refresh} />}
     </>
@@ -283,7 +637,7 @@ function MedicinesTab() {
 
 export function PrescriptionModal({ patient: presetPatient, onClose, onSaved }) {
   const { toast } = useFeedback();
-  const medicines = useAsync(() => api('/pharmacy/medicines', { params: { limit: 100 } }).then(res => res.data), []);
+  const medicines = useAsync(() => api('/pharmacy/medicines', { params: { limit: 500 } }).then(res => res.data), []);
   const [patient, setPatient] = useState(presetPatient || null);
   const [diagnosis, setDiagnosis] = useState('');
   const [notes, setNotes] = useState('');
@@ -337,21 +691,34 @@ export function PrescriptionModal({ patient: presetPatient, onClose, onSaved }) 
         </div>
 
         <h4 style={{ margin: '18px 0 8px' }}>Medicines</h4>
-        {items.map((row, index) => (
-          <div key={index} className="hms-form-grid" style={{ gridTemplateColumns: '2fr 1fr 1fr 90px 90px auto', marginBottom: 10, alignItems: 'end' }}>
-            <Field label="Medicine">
-              <select value={row.medicineId} onChange={event => update(index, 'medicineId', event.target.value)}>
-                <option value="">{medicines.loading ? 'Loading…' : 'Select'}</option>
-                {(medicines.data || []).map(item => <option key={item.id} value={item.id}>{medicineLabel(item)} ({item.stock} in stock)</option>)}
-              </select>
-            </Field>
-            <Field label="Dosage"><input value={row.dosage} onChange={event => update(index, 'dosage', event.target.value)} placeholder="1 tablet" /></Field>
-            <Field label="Frequency"><input value={row.frequency} onChange={event => update(index, 'frequency', event.target.value)} placeholder="Twice daily" /></Field>
-            <Field label="Days"><input type="number" min="1" value={row.durationDays} onChange={event => update(index, 'durationDays', event.target.value)} /></Field>
-            <Field label="Qty"><input type="number" min="1" value={row.quantity} onChange={event => update(index, 'quantity', event.target.value)} /></Field>
-            <button type="button" className="hms-btn small danger-ghost" disabled={items.length === 1} onClick={() => setItems(list => list.filter((_, i) => i !== index))}>Remove</button>
-          </div>
-        ))}
+        {items.map((row, index) => {
+          const picked = (medicines.data || []).find(item => item.id === row.medicineId);
+          const packHint = picked && (picked.packSize || 1) > 1
+            ? `1 ${(picked.packUnit || 'bundle').toLowerCase()} = ${picked.packSize}`
+            : undefined;
+          return (
+            <div key={index} className="hms-form-grid" style={{ gridTemplateColumns: '2fr 1fr 1fr 90px 90px auto', marginBottom: 10, alignItems: 'end' }}>
+              <Field label="Medicine">
+                <select value={row.medicineId} onChange={event => update(index, 'medicineId', event.target.value)}>
+                  <option value="">{medicines.loading ? 'Loading…' : 'Select'}</option>
+                  {(medicines.data || []).map(item => {
+                    const packText = formatPackSummary(item.stock, item.packSize, item.packUnit);
+                    return (
+                      <option key={item.id} value={item.id}>
+                        {medicineLabel(item)} ({item.stock} in stock{packText ? ` · ${packText}` : ''})
+                      </option>
+                    );
+                  })}
+                </select>
+              </Field>
+              <Field label="Dosage"><input value={row.dosage} onChange={event => update(index, 'dosage', event.target.value)} placeholder="1 tablet" /></Field>
+              <Field label="Frequency"><input value={row.frequency} onChange={event => update(index, 'frequency', event.target.value)} placeholder="Twice daily" /></Field>
+              <Field label="Days"><input type="number" min="1" value={row.durationDays} onChange={event => update(index, 'durationDays', event.target.value)} /></Field>
+              <Field label="Qty" hint={packHint}><input type="number" min="1" value={row.quantity} onChange={event => update(index, 'quantity', event.target.value)} /></Field>
+              <button type="button" className="hms-btn small danger-ghost" disabled={items.length === 1} onClick={() => setItems(list => list.filter((_, i) => i !== index))}>Remove</button>
+            </div>
+          );
+        })}
         <button type="button" className="hms-btn ghost" onClick={() => setItems(list => [...list, { medicineId: '', dosage: '', frequency: '', durationDays: '5', quantity: '' }])}>+ Add medicine</button>
 
         <Field label="Notes"><textarea value={notes} onChange={event => setNotes(event.target.value)} maxLength={1000} /></Field>
@@ -371,6 +738,8 @@ function PrescriptionDetail({ prescription, onClose, onChanged }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [printing, setPrinting] = useState(false);
+  const { isPrinted } = usePrintedDocs([`prescription:${prescription.id}`, ...(prescription.appointmentId ? [`appointment-rx:${prescription.appointmentId}`] : [])]);
+  const printed = isPrinted(`prescription:${prescription.id}`) || (prescription.appointmentId ? isPrinted(`appointment-rx:${prescription.appointmentId}`) : false);
   const open = ['ISSUED', 'PARTIALLY_DISPENSED'].includes(prescription.status);
 
   async function dispense(allowPartial) {
@@ -434,7 +803,9 @@ function PrescriptionDetail({ prescription, onClose, onChanged }) {
       {prescription.notes && <p className="hms-muted">Notes: {prescription.notes}</p>}
 
       <div className="hms-modal-actions">
-        <button type="button" className="hms-btn ghost" onClick={() => setPrinting(true)}>Print prescription</button>
+        <button type="button" className="hms-btn ghost" onClick={() => setPrinting(true)}>
+          {printed ? 'Print prescription (Printed)' : 'Print prescription'}
+        </button>
         {can('prescriptions:write') && prescription.status === 'ISSUED' && <button type="button" className="hms-btn danger-ghost" onClick={cancel}>Cancel prescription</button>}
         {can('pharmacy:dispense') && open && (
           <>

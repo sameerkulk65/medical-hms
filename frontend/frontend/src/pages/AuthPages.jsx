@@ -2,7 +2,8 @@ import { useEffect, useId, useState } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { api, describeError, API_BASE } from '../api/client';
 import hospitalLogo from '../assets/hospital-logo.webp';
-import companyLogo from '../assets/branding/company-logo-cropped.jpeg';
+
+import { GMAIL_PATTERN, NAME_PATTERN, onlyNameChars } from '../utils/validation';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const passwordBytes = value => new TextEncoder().encode(value).length;
@@ -29,7 +30,7 @@ function BrandPanel({ heading, text }) {
 
 // Password box with a Show / Hide control, so a mistyped password (easy on a phone)
 // can be checked. The value is never trimmed or changed.
-function PasswordField({ label, value, onChange, autoComplete, error, hint, required = true, minLength }) {
+function PasswordField({ label, value, onChange, autoComplete, placeholder, error, hint, required = true, minLength }) {
   const id = useId();
   const [visible, setVisible] = useState(false);
 
@@ -42,6 +43,7 @@ function PasswordField({ label, value, onChange, autoComplete, error, hint, requ
           type={visible ? 'text' : 'password'}
           value={value}
           onChange={event => onChange(event.target.value)}
+          placeholder={placeholder}
           autoComplete={autoComplete}
           autoCapitalize="none"
           autoCorrect="off"
@@ -156,14 +158,33 @@ export function LoginPage({ notice, navigate }) {
           <div className="form-heading">
             <span>WELCOME BACK</span>
             <h2>Sign in to your account</h2>
-            <p>Enter your credentials to continue.</p>
+            <p>Choose your portal and enter your credentials.</p>
           </div>
 
-        
+          <div className="portal-tabs" role="tablist" aria-label="Login portal">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={portal === 'staff'}
+              className={portal === 'staff' ? 'active' : ''}
+              onClick={() => choosePortal('staff')}
+            >
+              Staff Login
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={portal === 'admin'}
+              className={portal === 'admin' ? 'active' : ''}
+              onClick={() => choosePortal('admin')}
+            >
+              Administrator
+            </button>
+          </div>
 
           <ServerNotice options={options} />
           {error && <div className="error" role="alert">{error}</div>}
-          {rejected && <p className="auth-hint" style={{ marginTop: -6, marginBottom: 6 }}>Tip: use Show next to the password to check what you typed. Five wrong attempts lock the account for 15 minutes.</p>}
+          {rejected && <p className="auth-hint" style={{ marginTop: -6, marginBottom: 8 }}>Tip: verify you selected the right portal ({portal === 'admin' ? 'Administrator' : 'Staff Login'}) and use Show to check your password. Five wrong attempts lock the account for 15 minutes.</p>}
           {notice && !error && <div className="auth-success" role="status">{notice}</div>}
 
           <TextField
@@ -171,6 +192,7 @@ export function LoginPage({ notice, navigate }) {
             type="email"
             value={email}
             onChange={event => setEmail(event.target.value)}
+            placeholder="name@hospital.com"
             autoComplete="username"
             inputMode="email"
             autoCapitalize="none"
@@ -179,21 +201,9 @@ export function LoginPage({ notice, navigate }) {
             required
           />
 
-          <PasswordField label="Password" value={password} onChange={setPassword} autoComplete="current-password" />
-          <div className="portal-selector">
-  <label htmlFor="loginPortal">Select Login Type</label>
+          <PasswordField label="Password" value={password} onChange={setPassword} placeholder="Enter your password" autoComplete="current-password" />
 
-  <select
-    id="loginPortal"
-    value={portal}
-    onChange={(event) => choosePortal(event.target.value)}
-  >
-    <option value="staff">Staff Login</option>
-    <option value="admin">Administrator Login</option>
-  </select>
-</div>
-
-          <SubmitButton busy={busy} busyText="Signing in...">{portal === 'admin' ? 'Sign In as Admin' : 'Sign In as Staff'}</SubmitButton>
+          <SubmitButton busy={busy} busyText="Signing in...">{portal === 'admin' ? 'Sign In as Administrator' : 'Sign In as Staff'}</SubmitButton>
 
           <div className="auth-links">
             <button type="button" className="auth-link" onClick={() => navigate('forgot-password')}>Forgot password?</button>
@@ -218,16 +228,16 @@ export function RegisterPage({ navigate, onRegistered }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const set = key => value => setForm(previous => ({ ...previous, [key]: value }));
+  const set = key => value => setForm(previous => ({ ...previous, [key]: key === 'fullName' ? onlyNameChars(value) : value }));
 
   function validate() {
     const found = {};
     const name = form.fullName.trim();
 
     if (name.length < 2) found.fullName = 'Enter your full name.';
-    else if (!/^\p{L}[\p{L}\p{M} .'-]*$/u.test(name)) found.fullName = 'Use letters, spaces, dots, hyphens and apostrophes only.';
+    else if (!NAME_PATTERN.test(name)) found.fullName = 'Only letters (A-Z) and spaces are allowed.';
 
-    if (!EMAIL_PATTERN.test(form.email.trim())) found.email = 'Enter a valid email address.';
+    if (!GMAIL_PATTERN.test(form.email.trim())) found.email = 'Email must end with @gmail.com.';
     if (form.password.length < 12) found.password = 'Use at least 12 characters.';
     else if (passwordBytes(form.password) > 72) found.password = 'That password is too long (72 bytes at most).';
     if (form.confirmPassword !== form.password) found.confirmPassword = 'The passwords do not match.';
@@ -339,7 +349,8 @@ export function ForgotPasswordPage({ navigate }) {
     }
   }
 
-  const notConfigured = options && options.passwordResetEnabled === false;
+  const checking = options === null;
+  const notConfigured = Boolean(options && !options.unreachable && options.passwordResetEnabled === false);
 
   return (
     <div className="login-page">
@@ -350,18 +361,31 @@ export function ForgotPasswordPage({ navigate }) {
           <div className="form-heading">
             <span>ACCOUNT RECOVERY</span>
             <h2>Forgot your password?</h2>
-            <p>Enter the email address of your account and we will send you a reset link.</p>
+            <p>{notConfigured ? 'Self-service email reset is not active on this server.' : 'Enter the email address of your account and we will send you a reset link.'}</p>
           </div>
 
           <ServerNotice options={options} />
 
-          {notConfigured && (
+          {checking && (
             <div className="auth-info" role="status">
-              Password reset by email is not set up on this server yet. Please ask a hospital administrator to reset your password.
+              Checking password recovery settings…
             </div>
           )}
 
-          {done ? (
+          {notConfigured ? (
+            <>
+              <div className="auth-info" role="status">
+                <strong>Email delivery is not configured yet.</strong>
+                <p style={{ margin: '8px 0 0', lineHeight: 1.5 }}>
+                  For <strong>staff accounts</strong>, ask a Hospital Administrator to open <strong>Staff → Account → Reset password</strong> to generate a temporary password.
+                </p>
+                <p style={{ margin: '8px 0 0', fontSize: 12.5, opacity: 0.9 }}>
+                  Administrators can enable email reset links by setting <code>SMTP_HOST</code>, <code>MAIL_FROM</code>, and <code>APP_PUBLIC_URL</code> in <code>backend/.env</code>.
+                </p>
+              </div>
+              <button type="button" onClick={() => navigate('login')}>Back to sign in</button>
+            </>
+          ) : done ? (
             <>
               <div className="auth-success" role="status">{done}</div>
               <button type="button" onClick={() => navigate('login')}>Back to sign in</button>
@@ -372,13 +396,11 @@ export function ForgotPasswordPage({ navigate }) {
 
               <TextField
                 label="Email Address" type="email" value={email} onChange={event => setEmail(event.target.value)}
-                autoComplete="email" inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} required disabled={notConfigured}
+                placeholder="name@hospital.com"
+                autoComplete="email" inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} required disabled={checking}
               />
 
-              <button type="submit" disabled={busy || notConfigured}>
-                {busy && <span className="button-spinner" aria-hidden="true" />}
-                {busy ? 'Sending...' : 'Send Reset Link'}
-              </button>
+              <SubmitButton busy={busy} busyText="Sending...">Send Reset Link</SubmitButton>
 
               <div className="auth-links">
                 <button type="button" className="auth-link" onClick={() => navigate('login')}>Back to sign in</button>
@@ -439,10 +461,12 @@ export function ResetPasswordPage({ token, navigate, onReset }) {
 
       onReset(res.message);
     } catch (err) {
-      if (err.status === 400 && err.errors === undefined) setState('invalid');
-
-      setMessage(describeError(err));
-      setError(describeError(err));
+      if (err.code === 'INVALID_RESET_LINK') {
+        setState('invalid');
+        setMessage(describeError(err));
+      } else {
+        setError(describeError(err));
+      }
     } finally {
       setBusy(false);
     }

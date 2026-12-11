@@ -14,6 +14,7 @@ import {
 
 import BedMap, { bedCounts } from '../components/BedMap';
 import { CriticalList } from '../components/CriticalPanel';
+import NurseDutyChart from '../components/NurseDutyChart';
 
 function todayRange() {
   const start = new Date();
@@ -129,6 +130,15 @@ export default function Dashboard({ navigate }) {
   const appointments = today.data?.data || [];
   const counts = bedCounts(wards.data);
 
+  const refreshAll = () => {
+    overview.reload();
+    if (can('appointments:read')) today.reload();
+    if (can('pharmacy:read')) pharmacy.reload();
+    if (can('billing:read')) billing.reload();
+    if (can('admissions:read')) admissions.reload();
+    if (can('wards:read')) wards.reload();
+  };
+
   const alertTotal = pharmacy.data
     ? pharmacy.data.lowStock +
       pharmacy.data.outOfStock +
@@ -183,76 +193,99 @@ export default function Dashboard({ navigate }) {
         )}
       </div>
 
-      {/* Dashboard modules */}
+      {/* Quick Actions */}
+      <div className="dash-quick-bar" aria-label="Quick actions">
+        {can('patients:read') && (
+          <button type="button" className="dash-quick-btn" onClick={() => navigate('patients')}>
+            Patients &amp; Appointments
+          </button>
+        )}
+        {can('wards:read') && (
+          <button type="button" className="dash-quick-btn" onClick={() => setShowMap(true)}>
+            Open Bed Map
+          </button>
+        )}
+        {can('lab:read') && (
+          <button type="button" className="dash-quick-btn" onClick={() => navigate('laboratory')}>
+            Laboratory
+          </button>
+        )}
+        {can('pharmacy:read') && (
+          <button type="button" className="dash-quick-btn" onClick={() => navigate('pharmacy')}>
+            Pharmacy
+          </button>
+        )}
+        {can('billing:read') && (
+          <button type="button" className="dash-quick-btn" onClick={() => navigate('billing')}>
+            Finance &amp; Billing
+          </button>
+        )}
+        <button type="button" className="dash-quick-btn dash-quick-refresh" onClick={refreshAll}>
+          Refresh data
+        </button>
+      </div>
+
+      {/* Dashboard modules: Top 3-column overview row */}
       <div className="dash-grid">
 
-        {/* Left column: Bed Occupancy + Critical Patients */}
-        <div className="dash-left-column">
+        {/* Bed Occupancy by Ward */}
+        {wards.data && (
+          <Panel
+            title="Bed Occupancy by Ward"
+            subtitle={`${counts.occupied} of ${counts.total} beds occupied · ${counts.percent}%`}
+            actions={
+              <button
+                type="button"
+                className="hms-btn small primary"
+                onClick={() => setShowMap(true)}
+              >
+                Bed Map
+              </button>
+            }
+          >
+            {wards.data.length === 0 ? (
+              <EmptyState
+                title="No wards set up"
+                hint="Add wards and beds from Wards & Beds."
+              />
+            ) : (
+              <div className="occ-list">
+                {wards.data.map(ward => {
+                  const total = ward.beds.length;
 
-          {wards.data && (
-            <Panel
-              title="Bed Occupancy by Ward"
-              subtitle={`${counts.occupied} of ${counts.total} beds occupied · ${counts.percent}%`}
-              actions={
-                <button
-                  type="button"
-                  className="hms-btn small primary"
-                  onClick={() => setShowMap(true)}
-                >
-                  Bed Map
-                </button>
-              }
-            >
-              {wards.data.length === 0 ? (
-                <EmptyState
-                  title="No wards set up"
-                  hint="Add wards and beds from Wards & Beds."
-                />
-              ) : (
-                <div className="occ-list">
-                  {wards.data.map(ward => {
-                    const total = ward.beds.length;
+                  const occupied = ward.beds.filter(
+                    bed => bed.status === 'OCCUPIED'
+                  ).length;
 
-                    const occupied = ward.beds.filter(
-                      bed => bed.status === 'OCCUPIED'
-                    ).length;
+                  const percent = total
+                    ? Math.round((occupied / total) * 100)
+                    : 0;
 
-                    const percent = total
-                      ? Math.round((occupied / total) * 100)
-                      : 0;
+                  return (
+                    <div key={ward.id} className="occ-row">
+                      <span className="occ-name">{ward.name}</span>
 
-                    return (
-                      <div key={ward.id} className="occ-row">
-                        <span className="occ-name">{ward.name}</span>
-
-                        <div
-                          className="occ-bar"
-                          role="img"
-                          aria-label={`${ward.name}: ${occupied} of ${total} beds occupied`}
-                        >
-                          <i
-                            className={percent >= 90 ? 'full' : ''}
-                            style={{ width: `${percent}%` }}
-                          />
-                        </div>
-
-                        <span className="occ-num">
-                          {occupied}/{total}
-                        </span>
+                      <div
+                        className="occ-bar"
+                        role="img"
+                        aria-label={`${ward.name}: ${occupied} of ${total} beds occupied`}
+                      >
+                        <i
+                          className={percent >= 90 ? 'full' : ''}
+                          style={{ width: `${percent}%` }}
+                        />
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </Panel>
-          )}
 
-          {/* Critical Patients directly below Bed Occupancy */}
-          <CriticalList
-            onOpenPatient={id => navigate(`patients/${id}`)}
-          />
-
-        </div>
+                      <span className="occ-num">
+                        {occupied}/{total}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Panel>
+        )}
 
         {/* Today's Appointments */}
         {can('appointments:read') && (
@@ -262,7 +295,7 @@ export default function Dashboard({ navigate }) {
               <button
                 type="button"
                 className="hms-btn small ghost"
-                onClick={() => navigate('appointments')}
+                onClick={() => navigate('patients/appointments')}
               >
                 View All
               </button>
@@ -371,6 +404,12 @@ export default function Dashboard({ navigate }) {
           </Panel>
         )}
 
+      </div>
+
+      {/* Bottom 2-column row: Critical Patients beside Nurse Duty Chart */}
+      <div className="dash-bottom-grid">
+        <CriticalList onOpenPatient={id => navigate(`patients/${id}`)} />
+        <NurseDutyChart navigate={navigate} />
       </div>
 
       {!can('patients:read') &&

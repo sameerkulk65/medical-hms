@@ -59,6 +59,13 @@ router.get(
     appointmentController.getAppointmentById
 );
 
+// Appointment prescription print payload
+router.get(
+    '/:id/prescription-sheet',
+    requirePermission('appointments:read'),
+    appointmentController.getPrescriptionSheet
+);
+
 // Update appointment
 router.patch(
     '/:id',

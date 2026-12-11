@@ -867,6 +867,8 @@ model Medicine {
   categoryId        String?             @db.Uuid
   manufacturer      String?
   sellingPrice      Decimal             @default(0) @db.Decimal(12, 2)
+  packSize          Int                 @default(1)
+  packUnit          String              @default("Unit")
   reorderLevel      Int?
   goodLevel         Int?
   isActive          Boolean             @default(true)

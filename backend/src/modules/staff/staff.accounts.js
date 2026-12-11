@@ -22,7 +22,7 @@ const SUPPORT_ROLES = ['RECEPTIONIST', 'PHARMACIST', 'LAB_TECHNICIAN', 'ACCOUNTA
 // Which login roles suit which kind of employee. SUPER_ADMIN and PATIENT are
 // never assignable here.
 const ROLES_FOR_TYPE = {
-    DOCTOR: ['DOCTOR'],
+    DOCTOR: ['DOCTOR', 'HOSPITAL_ADMIN'],
     NURSE: ['NURSE'],
     ADMINISTRATOR: ['HOSPITAL_ADMIN'],
     LAB_TECHNICIAN: SUPPORT_ROLES,
@@ -132,9 +132,14 @@ function presentAccount(account) {
     };
 }
 
-function presentEmployee(actor, employee) {
+function presentEmployee(actor, employee, doctorHead = null) {
     const account = employee.account;
     const reason = account ? whyNotManageable(actor, { ...account, employeeId: employee.id }) : null;
+    let roles = assignableRoles(actor, employee.type);
+
+    if (employee.type === 'DOCTOR' && doctorHead && doctorHead.employeeId !== employee.id) {
+        roles = roles.filter(role => role !== 'HOSPITAL_ADMIN');
+    }
 
     return {
         employeeId: employee.id,
@@ -145,10 +150,23 @@ function presentEmployee(actor, employee) {
         status: employee.status,
         account: presentAccount(account),
         // What this particular user may do with this row, decided by the server.
-        canCreate: !account && isManager(actor) && employee.status === 'ACTIVE' && !employee.archivedAt && assignableRoles(actor, employee.type).length > 0,
+        canCreate: !account && isManager(actor) && employee.status === 'ACTIVE' && !employee.archivedAt && roles.length > 0,
         canManage: Boolean(account) && reason === null,
-        assignableRoles: assignableRoles(actor, employee.type)
+        assignableRoles: roles
     };
+}
+
+async function findDoctorHospitalHead(excludeAccountId = null) {
+    if (typeof prisma.userAccount?.findFirst !== 'function') return null;
+
+    return prisma.userAccount.findFirst({
+        where: {
+            ...(excludeAccountId ? { id: { not: excludeAccountId } } : {}),
+            role: { key: 'HOSPITAL_ADMIN' },
+            employee: { type: 'DOCTOR', archivedAt: null }
+        },
+        select: { id: true, employeeId: true, displayName: true }
+    });
 }
 
 // ---- Reads -----------------------------------------------------------------
@@ -168,7 +186,7 @@ async function listAccounts(actor, { type, search, employeeId, page, limit }) {
         } : {})
     };
 
-    const [rows, total] = await Promise.all([
+    const [rows, total, doctorHead] = await Promise.all([
         prisma.employee.findMany({
             where,
             select: employeeSelect,
@@ -176,10 +194,11 @@ async function listAccounts(actor, { type, search, employeeId, page, limit }) {
             skip: (page - 1) * limit,
             take: limit
         }),
-        prisma.employee.count({ where })
+        prisma.employee.count({ where }),
+        findDoctorHospitalHead()
     ]);
 
-    return { rows: rows.map(row => presentEmployee(actor, row)), total };
+    return { rows: rows.map(row => presentEmployee(actor, row, doctorHead)), total };
 }
 
 // ---- Writes ----------------------------------------------------------------
@@ -222,6 +241,14 @@ async function createAccount(req, employeeId, roleKey) {
     const role = await prisma.role.findUnique({ where: { key: roleKey }, select: { id: true, key: true, name: true } });
 
     if (!role) throw new HttpError(409, 'That role is not set up in this database.');
+
+    if (employee.type === 'DOCTOR' && roleKey === 'HOSPITAL_ADMIN') {
+        const currentHead = await findDoctorHospitalHead();
+
+        if (currentHead) {
+            throw new HttpError(409, `Dr. ${currentHead.displayName} is already assigned as Hospital Head. Only one doctor can hold Hospital Head access at a time.`);
+        }
+    }
 
     // Hash before the transaction so the database is not held open while bcrypt runs.
     const temporaryPassword = generateTemporaryPassword();
@@ -284,6 +311,14 @@ async function updateAccount(req, id, { isActive, role: roleKey, unlock }) {
 
         if (!allowed.includes(roleKey)) {
             return deny(req, `That role cannot be given to this staff member by you. Allowed: ${allowed.join(', ') || 'none'}.`, id, `Role change refused (${roleKey})`);
+        }
+
+        if (employee?.type === 'DOCTOR' && roleKey === 'HOSPITAL_ADMIN') {
+            const currentHead = await findDoctorHospitalHead(account.id);
+
+            if (currentHead) {
+                throw new HttpError(409, `Dr. ${currentHead.displayName} is already assigned as Hospital Head. Only one doctor can hold Hospital Head access at a time.`);
+            }
         }
 
         const role = await prisma.role.findUnique({ where: { key: roleKey }, select: { id: true } });

@@ -41,7 +41,7 @@ const insuranceRoutes = require('./modules/insurance/insurance.routes');
 const auditRoutes = require('./modules/audit/audit.routes');
 const emrRoutes = require('./modules/emr/emr.routes');
 const criticalRoutes = require('./modules/critical/critical.routes');
-const smsRoutes = require('./modules/sms/sms.routes');
+const whatsappRoutes = require('./modules/whatsapp/whatsapp.routes');
 
 const app = express();
 
@@ -78,8 +78,8 @@ if (process.env.NODE_ENV !== 'test') {
     app.use(morgan(':method :safe-url :status :response-time ms'));
 }
 
-// Parse incoming requests
-app.use(express.json({ limit: '1mb' }));
+// Parse incoming requests (save rawBody for Meta webhook HMAC signature verification)
+app.use(express.json({ limit: '1mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
 app.use(cookieParser());
 
 // Disable caching for API responses
@@ -102,7 +102,7 @@ app.use('/api', rateLimit({
 
 // Health check. `modules` lists the route groups this running process has mounted,
 // so a backend that was started before a module existed is easy to spot.
-const MODULES = ['auth', 'patients', 'dashboard', 'staff', 'appointments', 'pharmacy', 'lab', 'billing', 'documents', 'admissions', 'insurance', 'audit', 'emr', 'critical', 'sms'];
+const MODULES = ['auth', 'patients', 'dashboard', 'staff', 'appointments', 'pharmacy', 'lab', 'billing', 'documents', 'admissions', 'insurance', 'audit', 'emr', 'critical', 'whatsapp'];
 const startedAt = new Date().toISOString();
 
 // The configuration part of the answer holds no secrets: booleans, the cookie
@@ -179,7 +179,7 @@ app.use('/api/insurance', insuranceRoutes);
 app.use('/api/audit', auditRoutes);
 app.use('/api/emr', emrRoutes);
 app.use('/api/critical', criticalRoutes);
-app.use('/api/sms', smsRoutes);
+app.use('/api/whatsapp', whatsappRoutes);
 
 // Unknown API routes
 app.use('/api', notFoundHandler);

@@ -2,8 +2,11 @@
 // money arithmetic run against a migrated temporary file. See sqlite-app-helper.js for how it is set up.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const { startRealApp, uniq } = require('./sqlite-app-helper');
+
+const EXPECTED_MIGRATION_COUNT = 7;
 
 let app;
 
@@ -16,10 +19,14 @@ const money = value => Math.round(Number(value) * 100); // whole paise, for exac
 
 test('platform: the migrated database passes the same start-up checks the server runs', async () => {
     const { verifyDatabase, readConnectionSettings, checkDatabaseFile } = require('../src/config/database.settings');
+    const migrationsOnDisk = fs.readdirSync(path.join(__dirname, '..', 'prisma', 'migrations'), { withFileTypes: true })
+        .filter(entry => entry.isDirectory())
+        .map(entry => entry.name);
     const result = await verifyDatabase(app.prisma);
 
     assert.deepEqual(result.problems, []);
-    assert.equal(result.applied, 4);
+    assert.equal(migrationsOnDisk.length, EXPECTED_MIGRATION_COUNT);
+    assert.equal(result.applied, migrationsOnDisk.length);
     assert.deepEqual(await readConnectionSettings(app.prisma), { foreignKeys: 1, recursiveTriggers: 1, busyTimeoutMs: 30000, journalMode: 'wal' });
     assert.equal(checkDatabaseFile(app.db.url).ok, true);
 });
@@ -171,7 +178,7 @@ test('audit (Phase 1): entries are written, searchable, exportable, and cannot b
 
 test('patients: register, search without regard to case, date of birth kept as a date, archive hides the record', async () => {
     const admin = await app.admin();
-    const tag = uniq('Zq');
+    const tag = 'ZqCase';
     const create = (firstName, lastName, dateOfBirth) => admin.call('POST', '/patients', { firstName, lastName, dateOfBirth, gender: 'FEMALE', phone: '9876543210' });
 
     const asha = await create('Asha', `${tag}Rao`, '1990-04-02');
@@ -199,7 +206,7 @@ test('patients: register, search without regard to case, date of birth kept as a
 // ---- billing: money, rounding, payments ---------------------------------------------------------------------
 
 async function newPatient(admin, label = 'Pat') {
-    const res = await admin.call('POST', '/patients', { firstName: label, lastName: uniq('Test'), gender: 'FEMALE', phone: '9876543210' });
+    const res = await admin.call('POST', '/patients', { firstName: label, lastName: 'Patient', gender: 'FEMALE', phone: '9876543210' });
 
     assert.equal(res.status, 201, res.text);
 
@@ -536,7 +543,7 @@ test('admissions: simultaneous admissions into one bed - exactly one succeeds', 
 
 test('staff accounts: login with a one-time password that must be changed, reset ends sessions, the Super Admin is protected', async () => {
     const admin = await app.admin();
-    const email = `${uniq('doc')}@hospital.test`;
+    const email = `${uniq('doc')}@gmail.com`;
     const registered = await admin.call('POST', '/staff', {
         employeeType: 'DOCTOR', firstName: 'Dina', lastName: 'Shah', email, phone: '9876543210', gender: 'FEMALE', joiningDate: '2026-02-01', status: 'ACTIVE',
         specialization: 'Cardiology', medicalRegistrationNumber: uniq('MRN'), consultationFee: 500, experienceYears: 4
@@ -575,7 +582,7 @@ test('staff accounts: login with a one-time password that must be changed, reset
 test('staff: a nurse is registered with her shifts as a list, and the directory shows them', async () => {
     const admin = await app.admin();
     const registered = await admin.call('POST', '/staff', {
-        employeeType: 'NURSE', firstName: 'Nina', lastName: 'Roy', email: `${uniq('nurse')}@hospital.test`, phone: '9876543210', joiningDate: '2026-03-01', status: 'ACTIVE',
+        employeeType: 'NURSE', firstName: 'Nina', lastName: 'Roy', email: `${uniq('nurse')}@gmail.com`, phone: '9876543210', joiningDate: '2026-03-01', status: 'ACTIVE',
         availableShifts: ['MORNING', 'NIGHT'], experienceYears: 2
     });
 
@@ -708,7 +715,7 @@ test('backup: VACUUM INTO makes a complete, verified copy while the database is 
 
         assert.equal(result.file, path.resolve(target));
         assert.ok(result.bytes > 100000, 'a real database file');
-        assert.deepEqual(result.integrity, { integrity: 'ok', patients: before, triggers: 35 }, 'complete: records and protections are all in the copy');
+        assert.deepEqual(result.integrity, { integrity: 'ok', patients: before, triggers: 36 }, 'complete: records and protections are all in the copy');
 
         // a record written afterwards is not in the earlier copy, and the live database is unaffected
         await newPatient(admin, 'After');
@@ -731,5 +738,62 @@ test('backup: VACUUM INTO makes a complete, verified copy while the database is 
         assert.match(path.basename(suggested), /^medicare-\d{8}-\d{6}\.db$/);
     } finally {
         fs.rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test('patient registration with initial appointment is atomic, and staff registration enforces strict name, phone, and gmail rules', async () => {
+    const admin = await app.admin();
+    const doctor = await app.createDoctor();
+    const start = new Date(Date.now() + 72 * 3600000);
+    const end = new Date(start.getTime() + 30 * 60000);
+
+    // Register a new patient and book their appointment in the same request
+    const res = await admin.call('POST', '/patients', {
+        firstName: 'Kiran',
+        lastName: 'Desai',
+        gender: 'MALE',
+        phone: '9876543210',
+        email: 'kiran.desai@gmail.com',
+        appointment: {
+            doctorId: doctor.id,
+            type: 'CONSULTATION',
+            scheduledStart: start.toISOString(),
+            scheduledEnd: end.toISOString(),
+            reason: 'Initial check-up'
+        }
+    });
+
+    assert.equal(res.status, 201, res.text);
+    assert.ok(res.body.patient.id);
+    assert.equal(res.body.appointment.patientId, res.body.patient.id);
+    assert.equal(res.body.appointment.doctorId, doctor.id);
+
+    // Overlapping appointment rolls back patient creation (409)
+    const countBefore = await app.prisma.patient.count();
+    const conflict = await admin.call('POST', '/patients', {
+        firstName: 'Ritu',
+        lastName: 'Patil',
+        gender: 'FEMALE',
+        phone: '9876501234',
+        email: 'ritu.patil@gmail.com',
+        appointment: {
+            doctorId: doctor.id,
+            type: 'CONSULTATION',
+            scheduledStart: start.toISOString(),
+            scheduledEnd: end.toISOString()
+        }
+    });
+
+    assert.equal(conflict.status, 409, conflict.text);
+    assert.equal(await app.prisma.patient.count(), countBefore, 'patient registration rolled back on appointment conflict');
+
+    // Staff registration rejects digits in name, non-10-digit phone, and non-gmail email
+    for (const badStaff of [
+        { employeeType: 'NURSE', firstName: 'Nina1', lastName: 'Roy', email: `${uniq('n')}@gmail.com`, phone: '9876543210', joiningDate: '2026-03-01', status: 'ACTIVE' },
+        { employeeType: 'NURSE', firstName: 'Nina', lastName: 'Roy', email: `${uniq('n')}@shrikar.me`, phone: '9876543210', joiningDate: '2026-03-01', status: 'ACTIVE' },
+        { employeeType: 'NURSE', firstName: 'Nina', lastName: 'Roy', email: `${uniq('n')}@gmail.com`, phone: '+919876543210', joiningDate: '2026-03-01', status: 'ACTIVE' }
+    ]) {
+        const badRes = await admin.call('POST', '/staff', badStaff);
+        assert.equal(badRes.status, 400, JSON.stringify(badStaff));
     }
 });

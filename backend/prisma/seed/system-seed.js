@@ -156,6 +156,21 @@ async function seedSystemData() {
 
     console.log(`Role-permission assignments inserted: ${assignmentResult.count}`);
 
+    // Ensure hospital profile exists
+    await prisma.hospitalSettings.upsert({
+        where: { id: 'singleton' },
+        create: {
+            id: 'singleton',
+            name: 'Shri Krishna Hospital',
+            legalName: 'KPME/BGK/2026/00123',
+            address: 'Near Bus Stand, Main Road, Jamakhandi, Dist. Bagalkot, Karnataka - 587301',
+            phone: '+91 98765 43210',
+            email: 'billing@shrikrishnahospital.in',
+            taxNumber: '29AABCS1234F1Z5'
+        },
+        update: {}
+    });
+
     // 6. Verify database counts
     const [roleCount, permissionCount, assignmentCount] =
         await Promise.all([

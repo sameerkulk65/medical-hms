@@ -6,17 +6,132 @@ const { lockRow } = require('../../utils/locks');
 
 const TX_OPTIONS = { timeout: 20000, maxWait: 10000 };
 
+const doctorBrief = {
+    select: {
+        specialization: true,
+        medicalRegistrationNumber: true,
+        employee: { select: { firstName: true, lastName: true, department: { select: { name: true } } } }
+    }
+};
+
 const invoiceInclude = {
-    patient: { select: { id: true, uhid: true, firstName: true, lastName: true } },
-    lines: { orderBy: { id: 'asc' } },
+    patient: { select: { id: true, uhid: true, firstName: true, lastName: true, gender: true, dateOfBirth: true, phone: true, email: true, address: true } },
+    appointment: {
+        select: {
+            id: true,
+            appointmentNumber: true,
+            scheduledStart: true,
+            department: { select: { name: true } },
+            doctor: doctorBrief
+        }
+    },
+    admission: {
+        select: {
+            id: true,
+            admissionNumber: true,
+            admittedAt: true,
+            dischargedAt: true,
+            admittingDoctor: doctorBrief,
+            bedAllocations: {
+                select: { bed: { select: { bedNumber: true, roomNumber: true, ward: { select: { name: true } } } } },
+                orderBy: { fromAt: 'desc' },
+                take: 1
+            }
+        }
+    },
+    lines: {
+        orderBy: { id: 'asc' },
+        include: {
+            appointment: {
+                select: {
+                    id: true,
+                    appointmentNumber: true,
+                    scheduledStart: true,
+                    department: { select: { name: true } },
+                    doctor: doctorBrief
+                }
+            },
+            labOrderItem: {
+                select: {
+                    order: {
+                        select: {
+                            orderNumber: true,
+                            orderedBy: doctorBrief
+                        }
+                    }
+                }
+            }
+        }
+    },
     payments: { orderBy: { paidAt: 'asc' } }
 };
 
-function presentInvoice(invoice) {
+function formatDoctorProfile(doctor, fallbackDept) {
+    if (!doctor?.employee) return null;
+
+    return {
+        name: `Dr. ${doctor.employee.firstName} ${doctor.employee.lastName}`,
+        specialization: doctor.specialization || null,
+        department: fallbackDept || doctor.employee.department?.name || null,
+        regNo: doctor.medicalRegistrationNumber || null
+    };
+}
+
+function presentInvoice(invoice, extraContext = {}) {
     const total = toCents(invoice.total);
     const paid = toCents(invoice.amountPaid);
 
-    return { ...invoice, balance: fromCents(total - paid) };
+    const lineAppt = invoice.lines?.find(line => line.appointment?.doctor)?.appointment || null;
+    const lineLabDoctor = invoice.lines?.find(line => line.labOrderItem?.order?.orderedBy)?.labOrderItem?.order?.orderedBy || null;
+    const admission = invoice.admission || extraContext.admission || null;
+    const appointment = invoice.appointment || lineAppt || extraContext.appointment || null;
+
+    const consultingDoctor = formatDoctorProfile(
+        appointment?.doctor || admission?.admittingDoctor || lineLabDoctor,
+        appointment?.department?.name
+    );
+
+    const bedObj = admission?.bedAllocations?.[0]?.bed;
+    const wardBed = bedObj
+        ? `${bedObj.ward?.name || ''}${bedObj.roomNumber ? ` - Room ${bedObj.roomNumber}` : ''}${bedObj.bedNumber ? ` · Bed ${bedObj.bedNumber}` : ''}`.trim()
+        : null;
+
+    return {
+        ...invoice,
+        balance: fromCents(total - paid),
+        consultingDoctor,
+        wardBed,
+        admissionSummary: admission ? {
+            admissionNumber: admission.admissionNumber,
+            admittedAt: admission.admittedAt,
+            dischargedAt: admission.dischargedAt
+        } : null
+    };
+}
+
+async function resolveExtraContext(invoice) {
+    if (!invoice || (invoice.appointment?.doctor && invoice.admission)) return {};
+
+    const lineHasDoctor = invoice.lines?.some(line => line.appointment?.doctor || line.labOrderItem?.order?.orderedBy);
+
+    const [admission, appointment] = await Promise.all([
+        !invoice.admission && prisma.admission?.findFirst
+            ? prisma.admission.findFirst({
+                where: { patientId: invoice.patientId },
+                select: invoiceInclude.admission.select,
+                orderBy: { admittedAt: 'desc' }
+            }).catch(() => null)
+            : Promise.resolve(null),
+        !invoice.appointment && !lineHasDoctor && prisma.appointment?.findFirst
+            ? prisma.appointment.findFirst({
+                where: { patientId: invoice.patientId, status: { not: 'CANCELLED' } },
+                select: invoiceInclude.appointment.select,
+                orderBy: { scheduledStart: 'desc' }
+            }).catch(() => null)
+            : Promise.resolve(null)
+    ]);
+
+    return { admission, appointment };
 }
 
 // ---- Invoices ------------------------------------------------------------
@@ -46,7 +161,7 @@ async function listInvoices({ status, patientId, search, page, limit }) {
         })
     ]);
 
-    return { data: rows.map(presentInvoice), total };
+    return { data: rows.map(row => presentInvoice(row)), total };
 }
 
 async function getInvoice(id) {
@@ -54,7 +169,7 @@ async function getInvoice(id) {
 
     if (!invoice) throw new HttpError(404, 'Invoice not found.');
 
-    return presentInvoice(invoice);
+    return presentInvoice(invoice, await resolveExtraContext(invoice));
 }
 
 // Charges that have not been invoiced yet for a patient, so an invoice can be
@@ -181,7 +296,7 @@ async function createInvoice(user, { patientId, appointmentId, dueDate, discount
         include: invoiceInclude
     });
 
-    return presentInvoice(invoice);
+    return presentInvoice(invoice, await resolveExtraContext(invoice));
 }
 
 // Records a payment inside a transaction the caller already holds (used by

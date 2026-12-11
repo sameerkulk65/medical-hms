@@ -23,8 +23,53 @@ function audit(req, action, entityId, summary) {
     return recordAudit({ req, action, entityType: 'PatientDocument', entityId, summary });
 }
 
-router.get('/categories', (req, res) => {
-    res.json({ success: true, data: service.listCategories(), maxBytes: service.MAX_BYTES, accepted: ['PDF', 'JPG', 'JPEG', 'PNG'] });
+function requireCategoryManager(req, res, next) {
+    const allowed = req.user?.permissions?.some(item => service.CATEGORY_MANAGE_PERMISSIONS.includes(item.key));
+
+    if (!allowed) {
+        recordAudit({
+            req,
+            action: 'PERMISSION_DENIED',
+            entityType: 'PatientDocumentCategory',
+            summary: `${req.method} ${req.baseUrl}${req.path} needs document upload permission`
+        });
+        return res.status(403).json({ success: false, message: 'You do not have permission to manage document categories.' });
+    }
+
+    return next();
+}
+
+router.get('/categories', async (req, res) => {
+    const includeInactive = req.query.includeInactive === 'true';
+    const data = await service.listDynamicCategories({ includeInactive });
+
+    res.json({ success: true, data, maxBytes: service.MAX_BYTES, accepted: ['PDF', 'JPG', 'JPEG', 'PNG'] });
+});
+
+router.post('/categories', requireCategoryManager, preventReadOnlyWrites, async (req, res) => {
+    const { label } = parse(z.object({ label: z.string().trim().min(2, 'Category name is required').max(80) }), req.body || {});
+    const created = await service.createCategory(label);
+
+    audit(req, 'DOCUMENT_CATEGORY_CREATE', created.value, `Added document category: ${created.label}`);
+    res.status(201).json({ success: true, message: 'Document category added.', data: created });
+});
+
+router.patch('/categories/:key', requireCategoryManager, preventReadOnlyWrites, async (req, res) => {
+    const body = parse(z.object({
+        label: z.string().trim().min(2).max(80).optional(),
+        isActive: z.boolean().optional()
+    }), req.body || {});
+    const updated = await service.updateCategory(req.params.key, body);
+
+    audit(req, 'DOCUMENT_CATEGORY_UPDATE', updated.value, `Updated document category: ${updated.label}`);
+    res.json({ success: true, message: 'Document category updated.', data: updated });
+});
+
+router.delete('/categories/:key', requireCategoryManager, preventReadOnlyWrites, async (req, res) => {
+    const result = await service.removeCategory(req.params.key);
+
+    audit(req, 'DOCUMENT_CATEGORY_REMOVE', req.params.key, `Removed document category: ${req.params.key}`);
+    res.json({ success: true, message: 'Document category removed.', data: result });
 });
 
 // Counts per record type (registration forms, prescriptions, lab reports...) for the checklist.
@@ -37,7 +82,7 @@ router.get('/patient/:patientId/summary', async (req, res) => {
 
 router.get('/patient/:patientId', async (req, res) => {
     const query = parse(paging.extend({
-        category: z.enum(service.CATEGORIES).optional(),
+        category: z.string().trim().min(1).max(80).optional(),
         categories: z.string().trim().max(400).optional().transform(value => (value ? value.split(',').map(item => item.trim()).filter(Boolean) : undefined)),
         search: z.string().trim().max(100).optional(),
         status: z.enum(['AVAILABLE', 'REMOVED']).optional(),
@@ -62,7 +107,7 @@ router.post(
     express.raw({ type: service.ALLOWED_MIME, limit: service.MAX_BYTES }),
     async (req, res) => {
         const meta = parse(z.object({
-            category: z.enum(service.CATEGORIES),
+            category: z.string().trim().min(1, 'Category is required').max(80),
             title: optionalText(150),
             description: optionalText(1000),
             admissionId: optionalId,

@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { CheckCircle2, AlertCircle, Search, X } from 'lucide-react';
 import { describeError } from '../api/client';
 
 // ---- Feedback: toasts and confirmation dialogs ---------------------------
@@ -41,14 +42,17 @@ export function FeedbackProvider({ children }) {
       <div className="hms-toasts" aria-live="polite">
         {toasts.map(item => (
           <div key={item.id} className={`hms-toast ${item.tone}`} role={item.tone === 'error' ? 'alert' : 'status'}>
-            <span>{item.message}</span>
+            <span className="hms-toast-body">
+              {item.tone === 'error' ? <AlertCircle size={17} aria-hidden="true" /> : <CheckCircle2 size={17} aria-hidden="true" />}
+              <span>{item.message}</span>
+            </span>
             <button type="button" aria-label="Dismiss" onClick={() => dismiss(item.id)}>×</button>
           </div>
         ))}
       </div>
 
       {dialog && (
-        <Modal title={dialog.title || 'Please confirm'} onClose={() => answer(false)} size="small">
+        <Modal title={dialog.title || 'Please confirm'} onClose={() => answer(false)} size="small" overlayClass="confirm-overlay">
           <p className="hms-confirm-text">{dialog.message}</p>
           <div className="hms-modal-actions">
             <button type="button" className="hms-btn ghost" onClick={() => answer(false)}>Cancel</button>
@@ -72,20 +76,28 @@ export function useFeedback() {
 
 // ---- Layout pieces -------------------------------------------------------
 
-export function Modal({ title, onClose, children, size }) {
+let openModalCount = 0;
+
+export function Modal({ title, onClose, children, size, overlayClass }) {
   const ref = useRef(null);
 
   useEffect(() => {
     const onKey = event => event.key === 'Escape' && onClose();
 
+    openModalCount += 1;
+    document.body.style.overflow = 'hidden';
     document.addEventListener('keydown', onKey);
     ref.current?.querySelector('input, select, textarea, button')?.focus();
 
-    return () => document.removeEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      openModalCount = Math.max(0, openModalCount - 1);
+      if (openModalCount === 0) document.body.style.overflow = '';
+    };
   }, [onClose]);
 
   return (
-    <div className="hms-overlay" onMouseDown={event => event.target === event.currentTarget && onClose()}>
+    <div className={`hms-overlay ${overlayClass || ''}`} onMouseDown={event => event.target === event.currentTarget && onClose()}>
       <div className={`hms-modal ${size || ''}`} role="dialog" aria-modal="true" aria-label={title} ref={ref}>
         <div className="hms-modal-head">
           <h3>{title}</h3>
@@ -212,14 +224,27 @@ export function Field({ label, error, hint, children, wide }) {
 
 export function SearchBox({ value, onChange, placeholder }) {
   return (
-    <input
-      type="search"
-      className="hms-input hms-search"
-      value={value}
-      placeholder={placeholder || 'Search…'}
-      onChange={event => onChange(event.target.value)}
-      aria-label={placeholder || 'Search'}
-    />
+    <div className="hms-search-wrap">
+      <Search size={15} className="hms-search-icon" aria-hidden="true" />
+      <input
+        type="search"
+        className="hms-input hms-search"
+        value={value}
+        placeholder={placeholder || 'Search…'}
+        onChange={event => onChange(event.target.value)}
+        aria-label={placeholder || 'Search'}
+      />
+      {value && (
+        <button
+          type="button"
+          className="hms-search-clear"
+          aria-label="Clear search"
+          onClick={() => onChange('')}
+        >
+          <X size={14} />
+        </button>
+      )}
+    </div>
   );
 }
 

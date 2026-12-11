@@ -11,7 +11,7 @@ test.before(async () => { app = await startRealApp(); });
 test.after(async () => { if (app) await app.close(); });
 
 async function newPatient(admin, label = 'Pat') {
-    const res = await admin.call('POST', '/patients', { firstName: label, lastName: uniq('Test'), gender: 'FEMALE', phone: '9876543210' });
+    const res = await admin.call('POST', '/patients', { firstName: label, lastName: 'Patient', gender: 'FEMALE', phone: '9876543210' });
 
     assert.equal(res.status, 201, res.text);
 
@@ -134,7 +134,7 @@ test('beds: admit makes Occupied, discharge makes Cleaning, only housekeeping or
 test('staff: a housekeeping login can be created for support staff only, and a registered nurse gets a generated ID', async () => {
     const admin = await app.admin();
     const registered = await admin.call('POST', '/staff', {
-        employeeType: 'NURSE', firstName: 'Nina', lastName: uniq('Care'), email: `${uniq('n')}@hospital.test`, phone: '9876543210', gender: 'FEMALE',
+        employeeType: 'NURSE', firstName: 'Nina', lastName: 'Care', email: `${uniq('n')}@gmail.com`, phone: '9876543210', gender: 'FEMALE',
         joiningDate: '2026-02-01', status: 'ACTIVE', availableShifts: ['MORNING', 'NIGHT'], nursingQualification: 'GNM'
     });
 

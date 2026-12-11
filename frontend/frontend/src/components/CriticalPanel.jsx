@@ -13,25 +13,25 @@ export function useCriticalRights() {
     read: admin || can('critical:read'),
     mark: admin || can('critical:mark'),
     resolve: admin || can('critical:resolve'),
-    resend: admin || can('sms:retry')
+    resend: admin || can('whatsapp:retry')
   };
 }
 
-const SMS = {
-  PENDING: { label: 'SMS queued', tone: 'info' },
-  SENT: { label: 'SMS sent', tone: 'warning' },
-  DELIVERED: { label: 'SMS delivered', tone: 'success' },
-  FAILED: { label: 'SMS failed', tone: 'danger' },
-  NOT_CONFIGURED: { label: 'SMS not set up', tone: 'neutral' },
+const WHATSAPP = {
+  PENDING: { label: 'WhatsApp queued', tone: 'info' },
+  SENT: { label: 'WhatsApp sent', tone: 'warning' },
+  DELIVERED: { label: 'WhatsApp delivered', tone: 'success' },
+  FAILED: { label: 'WhatsApp failed', tone: 'danger' },
+  NOT_CONFIGURED: { label: 'WhatsApp not set up', tone: 'neutral' },
   NO_MOBILE: { label: 'Doctor has no mobile', tone: 'danger' }
 };
 
-// The state of the SMS alert to the doctor, in words. `sms` is null when no alert was ever queued.
-export function SmsBadge({ sms }) {
-  if (!sms) return <span className="hms-badge neutral">No SMS</span>;
+// The state of the WhatsApp alert to the doctor, in words. `whatsapp` is null when no alert was ever queued.
+export function WhatsAppBadge({ whatsapp }) {
+  if (!whatsapp) return <span className="hms-badge neutral">No WhatsApp</span>;
 
-  const item = SMS[sms.status] || { label: sms.status, tone: 'neutral' };
-  const detail = [sms.attempts ? `${sms.attempts} attempt${sms.attempts === 1 ? '' : 's'}` : null, sms.status === 'PENDING' && sms.nextRetryAt ? `next try ${formatDateTime(sms.nextRetryAt)}` : null, sms.error].filter(Boolean).join(' · ');
+  const item = WHATSAPP[whatsapp.status] || { label: whatsapp.status, tone: 'neutral' };
+  const detail = [whatsapp.attempts ? `${whatsapp.attempts} attempt${whatsapp.attempts === 1 ? '' : 's'}` : null, whatsapp.status === 'PENDING' && whatsapp.nextRetryAt ? `next try ${formatDateTime(whatsapp.nextRetryAt)}` : null, whatsapp.error].filter(Boolean).join(' · ');
 
   return <span className={`hms-badge ${item.tone}`} title={detail || undefined}>{item.label}</span>;
 }
@@ -80,7 +80,7 @@ export function MarkCriticalModal({ admission, flag, onClose, onDone }) {
             <option value="WARNING">Warning (needs close watch)</option>
           </select>
         </Field>
-        {!editing && <p className="hms-muted" style={{ fontSize: 13 }}>The assigned doctor is alerted by SMS. The message carries only the patient's UHID and bed, never the name or this condition.</p>}
+        {!editing && <p className="hms-muted" style={{ fontSize: 13 }}>The assigned doctor is alerted on WhatsApp. The message carries only the patient's UHID and bed, never the name or this condition.</p>}
         <div className="hms-modal-actions">
           <button type="button" className="hms-btn ghost" onClick={onClose}>Cancel</button>
           <button type="submit" className="hms-btn danger" disabled={busy}>{busy ? 'Saving…' : editing ? 'Save' : 'Mark critical'}</button>
@@ -130,7 +130,7 @@ export function ResolveCriticalModal({ flag, onClose, onDone }) {
 
 export async function resendAlert(flag, toast) {
   try {
-    const res = await api(`/critical/${flag.id}/resend-sms`, { method: 'POST' });
+    const res = await api(`/critical/${flag.id}/resend-whatsapp`, { method: 'POST' });
 
     toast.success(res.message);
     return true;
@@ -162,11 +162,11 @@ export function CriticalSection({ admission, open, onChanged }) {
         <div className="critical-card">
           <div><SeverityBadge severity={current.severity} /> <strong>{current.condition}</strong></div>
           <small className="hms-muted">Marked {formatDateTime(current.markedAt)} by {current.markedBy} · alerting {current.doctor.name}</small>
-          <div style={{ marginTop: 6 }}><SmsBadge sms={current.sms} /></div>
+          <div style={{ marginTop: 6 }}><WhatsAppBadge whatsapp={current.whatsapp} /></div>
           <div className="hms-inline-form" style={{ marginTop: 8 }}>
             {rights.mark && <button type="button" className="hms-btn small ghost" onClick={() => setDialog('edit')}>Update</button>}
             {rights.resolve && <button type="button" className="hms-btn small primary" onClick={() => setDialog('resolve')}>Resolve</button>}
-            {rights.resend && current.sms && ['FAILED', 'NOT_CONFIGURED', 'NO_MOBILE'].includes(current.sms.status) && <button type="button" className="hms-btn small ghost" onClick={async () => { if (await resendAlert(current, toast)) refresh(); }}>Send alert again</button>}
+            {rights.resend && current.whatsapp && ['FAILED', 'NOT_CONFIGURED', 'NO_MOBILE'].includes(current.whatsapp.status) && <button type="button" className="hms-btn small ghost" onClick={async () => { if (await resendAlert(current, toast)) refresh(); }}>Resend WhatsApp</button>}
           </div>
         </div>
       ) : (
@@ -211,19 +211,23 @@ export function CriticalList({ onOpenPatient }) {
       ) : (
         <div className="hms-table-wrap">
           <table className="hms-table compact">
-            <thead><tr><th>Patient</th><th>ID</th><th>Critical condition</th><th>Severity</th><th>Doctor</th><th>Ward / bed</th><th>SMS</th><th /></tr></thead>
+            <thead><tr><th>Patient</th><th>Condition</th><th>Severity</th><th>Doctor / Ward</th><th>WhatsApp</th><th /></tr></thead>
             <tbody>
               {rows.map(item => (
                 <tr key={item.id}>
-                  <td>{onOpenPatient ? <button type="button" className="hms-link" onClick={() => onOpenPatient(item.patient.id)}>{fullName(item.patient)}</button> : fullName(item.patient)}</td>
-                  <td>{item.patient.uhid}</td>
+                  <td>
+                    {onOpenPatient ? <button type="button" className="hms-link" onClick={() => onOpenPatient(item.patient.id)}>{fullName(item.patient)}</button> : fullName(item.patient)}
+                    <br /><small className="hms-muted">{item.patient.uhid}</small>
+                  </td>
                   <td>{item.condition}<br /><small className="hms-muted">since {formatDateTime(item.markedAt)}</small></td>
                   <td><SeverityBadge severity={item.severity} /></td>
-                  <td>{item.doctor.name}</td>
-                  <td>{[item.ward, item.bed].filter(Boolean).join(' · ') || '—'}</td>
-                  <td><SmsBadge sms={item.sms} /></td>
+                  <td>
+                    {item.doctor.name}
+                    <br /><small className="hms-muted">{[item.ward, item.bed].filter(Boolean).join(' · ') || '—'}</small>
+                  </td>
+                  <td><WhatsAppBadge whatsapp={item.whatsapp} /></td>
                   <td className="actions">
-                    {rights.resend && item.sms && ['FAILED', 'NOT_CONFIGURED', 'NO_MOBILE'].includes(item.sms.status) && <button type="button" className="hms-btn small ghost" onClick={async () => { if (await resendAlert(item, toast)) flags.reload(); }}>Resend SMS</button>}{' '}
+                    {rights.resend && item.whatsapp && ['FAILED', 'NOT_CONFIGURED', 'NO_MOBILE'].includes(item.whatsapp.status) && <button type="button" className="hms-btn small ghost" onClick={async () => { if (await resendAlert(item, toast)) flags.reload(); }}>Resend WhatsApp</button>}{' '}
                     {rights.resolve && <button type="button" className="hms-btn small ghost" onClick={() => setResolving(item)}>Resolve</button>}
                   </td>
                 </tr>

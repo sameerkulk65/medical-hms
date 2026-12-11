@@ -28,11 +28,46 @@ function parseBody(schema, body) {
     return result.data;
 }
 
-// Register a new patient
+// Register a new patient (and optionally book an initial appointment at the same time)
 async function createPatient(req, res) {
-    const data = parseBody(patientCreateSchema, req.body);
+    const { appointment: appointmentInput, ...patientInput } = parseBody(patientCreateSchema, req.body);
 
-    const patient = await patientService.createPatient(data, req.user.id);
+    if (appointmentInput) {
+        if (!req.user.permissions.some(item => item.key === 'appointments:book')) {
+            throw new HttpError(403, 'You do not have permission to book appointments.');
+        }
+
+        const { patient, appointment } = await patientService.createPatientWithAppointment(
+            patientInput,
+            appointmentInput,
+            req.user.id
+        );
+
+        await recordAudit({
+            req,
+            action: 'PATIENT_CREATE',
+            entityType: 'Patient',
+            entityId: patient.id,
+            summary: `Registered patient ${patient.uhid}`
+        });
+
+        await recordAudit({
+            req,
+            action: 'APPOINTMENT_BOOK',
+            entityType: 'Appointment',
+            entityId: appointment.id,
+            summary: `Booked appointment ${appointment.appointmentNumber} during registration for ${patient.uhid}`
+        });
+
+        return res.status(201).json({
+            success: true,
+            message: 'Patient registered and appointment booked.',
+            patient,
+            appointment
+        });
+    }
+
+    const patient = await patientService.createPatient(patientInput, req.user.id);
 
     await recordAudit({
         req,

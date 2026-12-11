@@ -1,20 +1,27 @@
 const { z } = require('zod');
+const {
+    NAME_PATTERN,
+    PHONE_10_PATTERN,
+    GMAIL_PATTERN,
+    NAME_MESSAGE,
+    PHONE_10_MESSAGE,
+    GMAIL_MESSAGE
+} = require('../utils/validation-rules');
 
 const today = () => new Date().toISOString().slice(0, 10);
 
 const commonStaffFields = {
-    firstName: z.string().trim().min(2).max(80),
-    lastName: z.string().trim().min(1).max(80),
+    firstName: z.string().trim().min(2).max(80).regex(NAME_PATTERN, NAME_MESSAGE),
+    lastName: z.string().trim().min(1).max(80).regex(NAME_PATTERN, NAME_MESSAGE),
     email: z.string()
         .trim()
         .email()
         .max(150)
+        .regex(GMAIL_PATTERN, GMAIL_MESSAGE)
         .transform(value => value.toLowerCase()),
     phone: z.string()
         .trim()
-        .min(10)
-        .max(20)
-        .regex(/^\+?[0-9][0-9\s\-()]{9,19}$/, 'Enter a valid phone number'),
+        .regex(PHONE_10_PATTERN, PHONE_10_MESSAGE),
     gender: z.enum(['MALE', 'FEMALE', 'OTHER', 'UNDISCLOSED'])
         .optional(),
     dateOfBirth: z.string()

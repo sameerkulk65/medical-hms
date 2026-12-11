@@ -50,8 +50,272 @@ const CATEGORY_RULES = {
 
 const CATEGORIES = Object.keys(CATEGORY_RULES);
 
+const CATEGORY_MANAGE_PERMISSIONS = [
+    'reports:upload', 'admissions:create', 'discharge:write',
+    'insurance:manage', 'lab:process', 'prescriptions:write', 'patients:update'
+];
+
 function listCategories() {
     return CATEGORIES.map(value => ({ value, label: CATEGORY_RULES[value].label }));
+}
+
+function hasDynamicCategoryStore() {
+    return Boolean(prisma.patientDocumentCategory && typeof prisma.patientDocumentCategory.findMany === 'function');
+}
+
+let categorySeedPromise = null;
+
+async function ensureDefaultCategories() {
+    if (!hasDynamicCategoryStore()) return null;
+
+    if (categorySeedPromise) return categorySeedPromise;
+
+    const existing = await prisma.patientDocumentCategory.findMany({
+        orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }]
+    });
+
+    if (existing.length > 0) return existing;
+
+    categorySeedPromise = (async () => {
+        try {
+            const current = await prisma.patientDocumentCategory.findMany({
+                orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }]
+            });
+
+            if (current.length > 0) return current;
+
+            for (let index = 0; index < CATEGORIES.length; index += 1) {
+                const key = CATEGORIES[index];
+
+                await prisma.patientDocumentCategory.create({
+                    data: {
+                        key,
+                        label: CATEGORY_RULES[key].label,
+                        baseCategory: key,
+                        sortOrder: index,
+                        isBuiltIn: true,
+                        isActive: true
+                    }
+                }).catch(() => null);
+            }
+
+            return prisma.patientDocumentCategory.findMany({
+                orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }]
+            });
+        } finally {
+            categorySeedPromise = null;
+        }
+    })();
+
+    return categorySeedPromise;
+}
+
+function presentCategory(row) {
+    return {
+        value: row.key,
+        label: row.label,
+        baseCategory: row.baseCategory,
+        isBuiltIn: row.isBuiltIn,
+        isActive: row.isActive,
+        sortOrder: row.sortOrder
+    };
+}
+
+async function listDynamicCategories({ includeInactive = false } = {}) {
+    const rows = await ensureDefaultCategories();
+
+    if (!rows) {
+        return CATEGORIES.map((value, index) => ({
+            value,
+            label: CATEGORY_RULES[value].label,
+            baseCategory: value,
+            isBuiltIn: true,
+            isActive: true,
+            sortOrder: index
+        }));
+    }
+
+    return rows.filter(row => includeInactive || row.isActive).map(presentCategory);
+}
+
+async function getCategoryMap() {
+    const rows = await ensureDefaultCategories();
+
+    if (!rows) {
+        return Object.fromEntries(CATEGORIES.map(key => [key, { key, label: CATEGORY_RULES[key].label, baseCategory: key, isBuiltIn: true, isActive: true }]));
+    }
+
+    return Object.fromEntries(rows.map(row => [row.key, row]));
+}
+
+async function resolveCategoryRule(categoryKey, { allowInactive = false } = {}) {
+    const key = String(categoryKey || '').trim();
+
+    if (!key) return null;
+
+    if (hasDynamicCategoryStore()) {
+        const rows = await ensureDefaultCategories();
+        const found = rows.find(row => row.key === key);
+
+        if (found) {
+            if (!found.isActive && !allowInactive) return null;
+
+            const base = CATEGORY_RULES[found.baseCategory] ? found.baseCategory : 'OTHER';
+            const rules = CATEGORY_RULES[base];
+
+            return {
+                key: found.key,
+                label: found.label,
+                baseCategory: base,
+                isCustom: found.key !== base,
+                isActive: found.isActive,
+                read: rules.read,
+                upload: rules.upload
+            };
+        }
+
+        return null;
+    }
+
+    const builtIn = CATEGORY_RULES[key];
+
+    if (!builtIn) return null;
+
+    return {
+        key,
+        label: builtIn.label,
+        baseCategory: key,
+        isCustom: false,
+        isActive: true,
+        read: builtIn.read,
+        upload: builtIn.upload
+    };
+}
+
+async function createCategory(label) {
+    if (!hasDynamicCategoryStore()) throw new HttpError(501, 'Dynamic categories are unavailable.');
+
+    const clean = String(label || '').trim();
+
+    if (clean.length < 2 || clean.length > 80) {
+        throw new HttpError(400, 'Category name must be between 2 and 80 characters.');
+    }
+
+    const rows = await ensureDefaultCategories();
+    const existing = rows.find(row => row.label.trim().toLowerCase() === clean.toLowerCase());
+
+    if (existing) {
+        if (existing.isActive) {
+            throw new HttpError(409, 'A document category with that name already exists.');
+        }
+
+        const reactivated = await prisma.patientDocumentCategory.update({
+            where: { key: existing.key },
+            data: { isActive: true, label: clean }
+        });
+
+        return presentCategory(reactivated);
+    }
+
+    const slug = clean.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 36) || 'DOC';
+    const existingKeys = new Set(rows.map(row => row.key));
+    let key = `CUSTOM_${slug}`;
+    let suffix = 2;
+
+    while (existingKeys.has(key)) {
+        key = `CUSTOM_${slug}_${suffix}`;
+        suffix += 1;
+    }
+
+    const maxOrder = rows.reduce((max, row) => Math.max(max, row.sortOrder || 0), -1);
+    const created = await prisma.patientDocumentCategory.create({
+        data: {
+            key,
+            label: clean,
+            baseCategory: 'OTHER',
+            sortOrder: maxOrder + 1,
+            isBuiltIn: false,
+            isActive: true
+        }
+    });
+
+    return presentCategory(created);
+}
+
+async function updateCategory(key, { label, isActive }) {
+    if (!hasDynamicCategoryStore()) throw new HttpError(501, 'Dynamic categories are unavailable.');
+
+    const rows = await ensureDefaultCategories();
+    const current = rows.find(row => row.key === key);
+
+    if (!current) throw new HttpError(404, 'Document category not found.');
+
+    const nextData = {};
+
+    if (label !== undefined) {
+        const clean = String(label || '').trim();
+
+        if (clean.length < 2 || clean.length > 80) {
+            throw new HttpError(400, 'Category name must be between 2 and 80 characters.');
+        }
+
+        const duplicate = rows.find(row => row.key !== key && row.label.trim().toLowerCase() === clean.toLowerCase());
+
+        if (duplicate) throw new HttpError(409, 'Another document category already uses that name.');
+        nextData.label = clean;
+    }
+
+    if (isActive !== undefined) {
+        if (isActive === false && current.isActive) {
+            const activeCount = rows.filter(row => row.isActive).length;
+
+            if (activeCount <= 1) {
+                throw new HttpError(409, 'At least one document category must remain active.');
+            }
+        }
+
+        nextData.isActive = Boolean(isActive);
+    }
+
+    if (Object.keys(nextData).length === 0) return presentCategory(current);
+
+    const updated = await prisma.patientDocumentCategory.update({
+        where: { key },
+        data: nextData
+    });
+
+    return presentCategory(updated);
+}
+
+async function removeCategory(key) {
+    if (!hasDynamicCategoryStore()) throw new HttpError(501, 'Dynamic categories are unavailable.');
+
+    const rows = await ensureDefaultCategories();
+    const current = rows.find(row => row.key === key);
+
+    if (!current) throw new HttpError(404, 'Document category not found.');
+
+    const activeCount = rows.filter(row => row.isActive).length;
+
+    if (current.isActive && activeCount <= 1) {
+        throw new HttpError(409, 'At least one document category must remain active.');
+    }
+
+    if (!current.isBuiltIn) {
+        const usedCount = await prisma.patientDocument.count({ where: { customCategoryKey: key } });
+
+        if (usedCount === 0) {
+            await prisma.patientDocumentCategory.delete({ where: { key } });
+            return { key, deleted: true, isActive: false };
+        }
+    }
+
+    const updated = await prisma.patientDocumentCategory.update({
+        where: { key },
+        data: { isActive: false }
+    });
+
+    return { ...presentCategory(updated), deleted: false };
 }
 
 // ---- Storage ------------------------------------------------------------------
@@ -230,14 +494,17 @@ const documentInclude = {
     document: { include: { uploadedBy: { select: { displayName: true } } } }
 };
 
-function present(row) {
+function present(row, categoriesByKey = null) {
+    const effectiveCategory = row.customCategoryKey || row.document.category;
+    const categoryLabel = categoriesByKey?.[effectiveCategory]?.label || CATEGORY_RULES[effectiveCategory]?.label || effectiveCategory;
+
     return {
         id: row.document.id,
         patientId: row.patientId,
         title: row.title,
         description: row.description,
-        category: row.document.category,
-        categoryLabel: CATEGORY_RULES[row.document.category]?.label || row.document.category,
+        category: effectiveCategory,
+        categoryLabel,
         fileName: row.document.fileName,
         mimeType: row.document.mimeType,
         sizeBytes: row.document.sizeBytes,
@@ -284,7 +551,7 @@ const RECORD_TYPES = [
     { key: 'other', label: 'Other documents', categories: ['OTHER', 'MEDICAL_CERTIFICATE'] }
 ];
 
-// Counts of available documents per record type, limited to what the caller may see.
+// Counts of available documents per category and record type, limited to what the caller may see.
 async function summaryForPatient(user, patientId) {
     const readable = await accessibleCategories(user, 'read', patientId);
 
@@ -297,22 +564,80 @@ async function summaryForPatient(user, patientId) {
     if (!patient) throw new HttpError(404, 'Patient not found.');
 
     const uploadable = await accessibleCategories(user, 'upload', patientId);
-    const counts = Object.fromEntries(await Promise.all(readable.map(async category => [
-        category,
-        await prisma.patientDocument.count({ where: { patientId, supersededAt: null, document: { category, status: 'AVAILABLE' } } })
-    ])));
 
+    if (!hasDynamicCategoryStore()) {
+        const counts = Object.fromEntries(await Promise.all(readable.map(async category => [
+            category,
+            await prisma.patientDocument.count({ where: { patientId, supersededAt: null, document: { category, status: 'AVAILABLE' } } })
+        ])));
+
+        const types = RECORD_TYPES
+            .map(type => ({
+                key: type.key,
+                label: type.label,
+                categories: type.categories.filter(category => readable.includes(category)),
+                uploadCategories: type.categories.filter(category => uploadable.includes(category))
+            }))
+            .filter(type => type.categories.length > 0)
+            .map(type => ({ ...type, count: type.categories.reduce((sum, category) => sum + counts[category], 0) }));
+
+        const categories = readable.map(key => ({
+            key,
+            value: key,
+            label: CATEGORY_RULES[key].label,
+            baseCategory: key,
+            count: counts[key] || 0,
+            canUpload: uploadable.includes(key),
+            isBuiltIn: true,
+            isActive: true
+        }));
+
+        return { types, categories, total: types.reduce((sum, type) => sum + type.count, 0) };
+    }
+
+    const [categoryRows, docs] = await Promise.all([
+        ensureDefaultCategories(),
+        prisma.patientDocument.findMany({
+            where: { patientId, supersededAt: null, document: { category: { in: readable }, status: 'AVAILABLE' } },
+            select: { customCategoryKey: true, document: { select: { category: true } } }
+        })
+    ]);
+
+    const countsByKey = {};
+
+    for (const row of docs) {
+        const key = row.customCategoryKey || row.document.category;
+
+        countsByKey[key] = (countsByKey[key] || 0) + 1;
+    }
+
+    const activeBuiltIn = new Set(categoryRows.filter(row => row.isBuiltIn && row.isActive).map(row => row.key));
     const types = RECORD_TYPES
         .map(type => ({
             key: type.key,
             label: type.label,
             categories: type.categories.filter(category => readable.includes(category)),
-            uploadCategories: type.categories.filter(category => uploadable.includes(category))
+            uploadCategories: type.categories.filter(category => uploadable.includes(category) && activeBuiltIn.has(category))
         }))
         .filter(type => type.categories.length > 0)
-        .map(type => ({ ...type, count: type.categories.reduce((sum, category) => sum + counts[category], 0) }));
+        .map(type => ({ ...type, count: type.categories.reduce((sum, category) => sum + (countsByKey[category] || 0), 0) }));
 
-    return { types, total: types.reduce((sum, type) => sum + type.count, 0) };
+    const categories = categoryRows
+        .filter(row => readable.includes(row.baseCategory) && (row.isActive || (countsByKey[row.key] || 0) > 0))
+        .map(row => ({
+            key: row.key,
+            value: row.key,
+            label: row.label,
+            baseCategory: row.baseCategory,
+            count: countsByKey[row.key] || 0,
+            canUpload: row.isActive && uploadable.includes(row.baseCategory),
+            isBuiltIn: row.isBuiltIn,
+            isActive: row.isActive
+        }));
+
+    const total = Object.values(countsByKey).reduce((sum, count) => sum + count, 0);
+
+    return { types, categories, total };
 }
 
 async function listForPatient(user, patientId, { category, categories, search, status, includeOld, page, limit, admissionId, claimId, patientInsuranceId, preAuthorizationId }) {
@@ -327,16 +652,34 @@ async function listForPatient(user, patientId, { category, categories, search, s
 
     if (!patient) throw new HttpError(404, 'Patient not found.');
 
-    if (category && !allowed.includes(category)) {
-        throw new HttpError(403, 'You do not have permission to view documents in this category.');
-    }
+    let categoryFilter = null;
+    let docCategoryClause = null;
 
-    // A group of categories (one record type): only those the caller may read are used.
-    const requested = categories ? categories.filter(item => CATEGORIES.includes(item)) : null;
-    const visible = requested ? requested.filter(item => allowed.includes(item)) : null;
+    if (category) {
+        const rule = await resolveCategoryRule(category, { allowInactive: true });
 
-    if (requested && requested.length > 0 && visible.length === 0) {
-        throw new HttpError(403, 'You do not have permission to view documents in this category.');
+        if (!rule) throw new HttpError(400, 'Unknown document category.');
+        if (!allowed.includes(rule.baseCategory)) {
+            throw new HttpError(403, 'You do not have permission to view documents in this category.');
+        }
+
+        if (rule.isCustom) {
+            categoryFilter = { customCategoryKey: rule.key };
+            docCategoryClause = rule.baseCategory;
+        } else {
+            docCategoryClause = rule.key;
+            if (hasDynamicCategoryStore()) categoryFilter = { customCategoryKey: null };
+        }
+    } else {
+        // A group of categories (one record type): only those the caller may read are used.
+        const requested = categories ? categories.filter(item => CATEGORIES.includes(item)) : null;
+        const visible = requested ? requested.filter(item => allowed.includes(item)) : null;
+
+        if (requested && requested.length > 0 && visible.length === 0) {
+            throw new HttpError(403, 'You do not have permission to view documents in this category.');
+        }
+
+        docCategoryClause = { in: visible && visible.length ? visible : allowed };
     }
 
     const canSeeRemoved = status === 'REMOVED' && findGrant(user, 'OTHER', 'read') && user.permissions.some(item => item.key === 'patients:archive' && item.scope === 'ALL');
@@ -344,12 +687,13 @@ async function listForPatient(user, patientId, { category, categories, search, s
         patientId,
         // a replaced version stays stored and readable, but the list shows the current one (see /:id/versions)
         ...(includeOld ? {} : { supersededAt: null }),
+        ...(categoryFilter || {}),
         ...(admissionId ? { admissionId } : {}),
         ...(claimId ? { claimId } : {}),
         ...(patientInsuranceId ? { patientInsuranceId } : {}),
         ...(preAuthorizationId ? { preAuthorizationId } : {}),
         document: {
-            category: category ? category : { in: visible && visible.length ? visible : allowed },
+            category: docCategoryClause,
             status: canSeeRemoved ? 'REMOVED' : 'AVAILABLE'
         },
         ...(search
@@ -363,7 +707,7 @@ async function listForPatient(user, patientId, { category, categories, search, s
             : {})
     };
 
-    const [total, rows] = await Promise.all([
+    const [total, rows, categoriesByKey] = await Promise.all([
         prisma.patientDocument.count({ where }),
         prisma.patientDocument.findMany({
             where,
@@ -371,14 +715,21 @@ async function listForPatient(user, patientId, { category, categories, search, s
             orderBy: { createdAt: 'desc' },
             skip: (page - 1) * limit,
             take: limit
-        })
+        }),
+        getCategoryMap()
     ]);
 
-    return { data: rows.map(present), total };
+    return { data: rows.map(row => present(row, categoriesByKey)), total };
 }
 
 async function upload(user, patientId, meta, file, req) {
-    if (!(await canAccess(user, meta.category, 'upload', patientId))) {
+    const rule = await resolveCategoryRule(meta.category);
+
+    if (!rule) {
+        throw new HttpError(400, 'Please choose an active document category.');
+    }
+
+    if (!(await canAccess(user, rule.baseCategory, 'upload', patientId))) {
         throw new HttpError(403, 'You do not have permission to upload this kind of document for this patient.');
     }
 
@@ -406,7 +757,7 @@ async function upload(user, patientId, meta, file, req) {
                     storageProvider: 'local',
                     bucket: BUCKET,
                     storageKey: key,
-                    category: meta.category,
+                    category: rule.baseCategory,
                     fileName: checked.name,
                     mimeType: checked.mime,
                     sizeBytes: file.buffer.length,
@@ -421,6 +772,7 @@ async function upload(user, patientId, meta, file, req) {
                     documentId: document.id,
                     title: meta.title || checked.name,
                     description: meta.description || null,
+                    ...(rule.isCustom ? { customCategoryKey: rule.key } : {}),
                     admissionId: meta.admissionId || null,
                     patientInsuranceId: meta.patientInsuranceId || null,
                     preAuthorizationId: meta.preAuthorizationId || null,
@@ -430,7 +782,7 @@ async function upload(user, patientId, meta, file, req) {
             });
 
             // A discharge summary uploaded for an admission becomes its attached PDF.
-            if (meta.category === 'DISCHARGE_SUMMARY' && meta.admissionId) {
+            if (rule.baseCategory === 'DISCHARGE_SUMMARY' && meta.admissionId) {
                 await tx.dischargeSummary.updateMany({
                     where: { admissionId: meta.admissionId, pdfDocumentId: null },
                     data: { pdfDocumentId: document.id }
@@ -444,7 +796,9 @@ async function upload(user, patientId, meta, file, req) {
             return link;
         });
 
-        return present(created);
+        const categoriesByKey = await getCategoryMap();
+
+        return present(created, categoriesByKey);
     } catch (error) {
         // Do not leave an orphan file behind when the database write fails.
         await fs.promises.unlink(target).catch(() => {});
@@ -497,6 +851,7 @@ async function replace(user, id, meta, file, req) {
                     documentId: document.id,
                     title: meta.title || row.title,
                     description: row.description,
+                    ...(row.customCategoryKey ? { customCategoryKey: row.customCategoryKey } : {}),
                     admissionId: row.admissionId,
                     patientInsuranceId: row.patientInsuranceId,
                     preAuthorizationId: row.preAuthorizationId,
@@ -519,7 +874,9 @@ async function replace(user, id, meta, file, req) {
             return link;
         });
 
-        return present(created);
+        const categoriesByKey = await getCategoryMap();
+
+        return present(created, categoriesByKey);
     } catch (error) {
         await fs.promises.unlink(target).catch(() => {});
 
@@ -553,7 +910,9 @@ async function versions(user, id, req) {
         chain.push(next);
     }
 
-    return chain.map(item => ({ ...present(item), isThis: item.documentId === id }));
+    const categoriesByKey = await getCategoryMap();
+
+    return chain.map(item => ({ ...present(item, categoriesByKey), isThis: item.documentId === id }));
 }
 
 async function loadForAccess(id) {
@@ -581,15 +940,18 @@ async function getReadable(user, id, req) {
 
 async function getDetail(user, id, req) {
     const row = await getReadable(user, id, req);
-    const history = await prisma.documentAccessLog.findMany({
-        where: { documentId: id },
-        include: { user: { select: { displayName: true, role: { select: { key: true } } } } },
-        orderBy: { createdAt: 'desc' },
-        take: 100
-    });
+    const [history, categoriesByKey] = await Promise.all([
+        prisma.documentAccessLog.findMany({
+            where: { documentId: id },
+            include: { user: { select: { displayName: true, role: { select: { key: true } } } } },
+            orderBy: { createdAt: 'desc' },
+            take: 100
+        }),
+        getCategoryMap()
+    ]);
 
     return {
-        ...present(row),
+        ...present(row, categoriesByKey),
         history: history.map(item => ({
             id: item.id,
             action: item.action,
@@ -644,7 +1006,13 @@ module.exports = {
     MAX_BYTES,
     ALLOWED_MIME,
     CATEGORIES,
+    CATEGORY_MANAGE_PERMISSIONS,
     listCategories,
+    listDynamicCategories,
+    createCategory,
+    updateCategory,
+    removeCategory,
+    resolveCategoryRule,
     validateUpload,
     detectType,
     findGrant,

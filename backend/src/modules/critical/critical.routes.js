@@ -66,10 +66,10 @@ router.post('/', need('critical:mark'), preventReadOnlyWrites, async (req, res) 
     // The summary carries the UHID and admission number only: no name and no condition.
     recordAudit({ req, action: 'CRITICAL_MARKED', entityType: 'PatientCriticalFlag', entityId: flag.id, summary: `Patient ${uhid} marked ${flag.severity} (admission ${admissionNumber})` });
 
-    // The SMS alert is queued by the SMS module when it is switched on (see sms.service).
+    // The WhatsApp alert is queued by the WhatsApp module when it is switched on (see whatsapp.service).
     req.criticalFlag = flag;
-    const queued = await require('../sms/sms.service').queueAlert(flag.id, req).catch(error => {
-        console.error('[sms] could not queue the alert:', error.message);
+    const queued = await require('../whatsapp/whatsapp.service').queueAlert(flag.id, req).catch(error => {
+        console.error('[whatsapp] could not queue the alert:', error.message);
 
         return null;
     });
@@ -95,13 +95,13 @@ router.post('/:id/resolve', need('critical:resolve'), preventReadOnlyWrites, asy
     res.json({ success: true, message: 'Critical flag resolved.', data: flag });
 });
 
-// An administrator sends another SMS alert for a flag that is still open (after a failure, or once a wrong number is fixed).
-router.post('/:id/resend-sms', need('sms:retry'), preventReadOnlyWrites, async (req, res) => {
+// An administrator sends another WhatsApp alert for a flag that is still open (after a failure, or once a wrong number is fixed).
+router.post('/:id/resend-whatsapp', need('whatsapp:retry'), preventReadOnlyWrites, async (req, res) => {
     await service.loadFlag(req.user, req.permissionScope, req.params.id); // 404 for a flag the caller may not see
 
-    const row = await require('../sms/sms.service').resend(req.user, req.params.id, req);
+    const row = await require('../whatsapp/whatsapp.service').resend(req.user, req.params.id, req);
 
-    res.status(202).json({ success: true, message: row.status === 'PENDING' ? 'Alert queued.' : `Alert recorded as ${row.status.replace(/_/g, ' ').toLowerCase()}.`, data: { id: row.id, status: row.status } });
+    res.status(202).json({ success: true, message: row.status === 'PENDING' ? 'WhatsApp alert queued.' : `WhatsApp alert recorded as ${row.status.replace(/_/g, ' ').toLowerCase()}.`, data: { id: row.id, status: row.status } });
 });
 
 module.exports = router;

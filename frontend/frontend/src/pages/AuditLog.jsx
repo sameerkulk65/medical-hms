@@ -133,7 +133,7 @@ export default function AuditLog() {
 
       <Panel flush>
         <div className="hms-panel-body">
-          <div className="hms-form-grid">
+          <div className="audit-filters">
             <Field label="From"><input type="date" value={from} max={to || undefined} onChange={event => filter(setFrom)(event.target.value)} /></Field>
             <Field label="To" error={badRange ? 'Must not be before the start date' : undefined}><input type="date" value={to} min={from || undefined} onChange={event => filter(setTo)(event.target.value)} /></Field>
             <Field label="Action">
