@@ -14,9 +14,9 @@ const { findMissingProtections, totalMissing } = require('./integrity');
 //                            delete-protection triggers
 //   foreign_keys = ON        Prisma sets it too; stated here so the rule is visible
 const SETTINGS = [
+    'PRAGMA busy_timeout = 30000',
     'PRAGMA journal_mode = WAL',
     'PRAGMA synchronous = NORMAL',
-    'PRAGMA busy_timeout = 30000',
     'PRAGMA recursive_triggers = ON',
     'PRAGMA foreign_keys = ON'
 ];

@@ -5,8 +5,11 @@ require('dotenv').config({
 });
 
 const { PrismaClient } = require('@prisma/client');
+const { isSqliteUrl, runtimeUrl } = require('../../src/config/sqlite');
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({
+    datasourceUrl: isSqliteUrl(process.env.DATABASE_URL) ? runtimeUrl(process.env.DATABASE_URL) : undefined
+});
 
 const permissionData = require('../permissions.matrix.json');
 
@@ -14,6 +17,10 @@ const VALID_SCOPES = ['ALL', 'ASSIGNED', 'OWN'];
 
 async function seedSystemData() {
     console.log('Starting Medicare HMS system seeding...\n');
+
+    if (isSqliteUrl(process.env.DATABASE_URL)) {
+        await prisma.$queryRawUnsafe('PRAGMA busy_timeout = 30000');
+    }
 
     const { roles, permissions, matrix } = permissionData;
 
