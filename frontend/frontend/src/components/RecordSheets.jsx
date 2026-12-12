@@ -13,7 +13,7 @@ import { Badge, Modal } from './ui';
 export const DEFAULT_HOSPITAL = {
   name: 'Shri Krishna Hospital',
   legalName: 'KPME/BGK/2026/00123',
-  address: 'Near Bus Stand, Main Road, Jamakhandi, Dist. Bagalkot, Karnataka - 587301',
+  address: 'Near Bus Stand, Main Road, Jamkhandi, Dist. Bagalkot, Karnataka - 587301',
   phone: '+91 98765 43210',
   email: 'billing@shrikrishnahospital.in',
   website: 'www.shrikrishnahospital.in',
@@ -131,10 +131,10 @@ function Facts({ rows }) {
 }
 
 function Signatures({ left, right }) {
-  const line = { borderTop: '1px solid #111', paddingTop: 4, minWidth: 200 };
+  const line = { borderTop: '1px solid #111', paddingTop: 4, minWidth: 160 };
 
   return (
-    <div style={{ marginTop: 42, display: 'flex', justifyContent: 'space-between', gap: 24 }}>
+    <div style={{ marginTop: 42, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 24, breakInside: 'avoid', pageBreakInside: 'avoid' }}>
       <div style={line}>{left}</div>
       <div style={{ ...line, textAlign: 'right' }}>{right}</div>
     </div>
@@ -209,7 +209,7 @@ export function PrescriptionSheet({ prescription, onClose }) {
       onClose={onClose}
     >
       {/* Header matching uploaded Prescription .docx header1.xml */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16, borderBottom: '2px solid #087e8b', paddingBottom: 10, marginBottom: 12 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', alignItems: 'center', gap: 16, borderBottom: '2px solid #087e8b', paddingBottom: 10, marginBottom: 12 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <img src={hospitalLogo} alt={hospital.name} style={{ width: 68, height: 68, objectFit: 'contain', borderRadius: '50%' }} />
           <div>
@@ -302,7 +302,7 @@ export function PrescriptionSheet({ prescription, onClose }) {
           <div style={{ borderTop: '1px solid #111', paddingTop: 6 }}>
             <strong>{prescription.doctorName || 'Consulting Physician'}</strong>
             {prescription.doctorSpecialization && <><br /><span>{prescription.doctorSpecialization}</span></>}
-            {prescription.doctorRegNo && <><br /><span>KMC Reg. no. {prescription.doctorRegNo}</span></>}
+            {prescription.doctorRegNo && <><br /><span>KMC Reg. No.: {prescription.doctorRegNo}</span></>}
           </div>
         </div>
       </div>
@@ -365,7 +365,7 @@ export function InvoiceSheet({ invoice, onClose }) {
       onClose={onClose}
     >
       {/* Header matching uploaded Invoice .docx header2.xml */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16, borderBottom: '2px solid #087e8b', paddingBottom: 10, marginBottom: 12 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', alignItems: 'center', gap: 16, borderBottom: '2px solid #087e8b', paddingBottom: 10, marginBottom: 12 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <img src={hospitalLogo} alt={hospital.name} style={{ width: 68, height: 68, objectFit: 'contain', borderRadius: '50%' }} />
           <div>
@@ -398,7 +398,7 @@ export function InvoiceSheet({ invoice, onClose }) {
               {hospital.address && <div>{hospital.address}</div>}
             </td>
             <td style={{ ...body, width: '50%' }}>
-              <div style={{ fontWeight: 700, color: '#073b55', marginBottom: 4 }}>Bill to</div>
+              <div style={{ fontWeight: 700, color: '#073b55', marginBottom: 4 }}>Bill To</div>
               <div><strong>{patientName}</strong></div>
               <div>Patient ID / UHID: {patient.uhid || '—'}</div>
               <div>Age / Gender: {ageText(patient.dateOfBirth)} / {titleCase(patient.gender || '—')}</div>
@@ -438,8 +438,6 @@ export function InvoiceSheet({ invoice, onClose }) {
             <th style={head}>DESCRIPTION</th>
             <th style={{ ...head, textAlign: 'right' }}>RATE (INR)</th>
             <th style={{ ...head, textAlign: 'right' }}>QTY</th>
-            <th style={{ ...head, textAlign: 'right' }}>TAX</th>
-            <th style={{ ...head, textAlign: 'right' }}>DISC</th>
             <th style={{ ...head, textAlign: 'right' }}>AMOUNT (INR)</th>
           </tr>
         </thead>
@@ -453,8 +451,6 @@ export function InvoiceSheet({ invoice, onClose }) {
               </td>
               <td style={{ ...body, textAlign: 'right' }}>{formatMoney(line.unitPrice)}</td>
               <td style={{ ...body, textAlign: 'right' }}>{line.quantity}</td>
-              <td style={{ ...body, textAlign: 'right' }}>0.00%</td>
-              <td style={{ ...body, textAlign: 'right' }}>0.00%</td>
               <td style={{ ...body, textAlign: 'right', fontWeight: 600 }}>{formatMoney(line.amount)}</td>
             </tr>
           ))}
@@ -465,12 +461,12 @@ export function InvoiceSheet({ invoice, onClose }) {
         <tbody>
           <tr>
             <td style={{ ...body, width: '52%' }}>
-              <div style={{ fontWeight: 700, color: '#073b55', marginBottom: 4 }}>Payment Instruction</div>
+              <div style={{ fontWeight: 700, color: '#073b55', marginBottom: 4 }}>Payment Instructions</div>
               <div><strong>UPI ID:</strong> shrikrishnahospital@upi</div>
-              <div><strong>Make cheques payable to:</strong> {hospital.name}, Jamakhandi</div>
+              <div><strong>Make cheques payable to:</strong> {hospital.name}, Jamkhandi</div>
               <div style={{ marginTop: 4 }}>
                 <strong>Bank Transfer (NEFT / RTGS):</strong><br />
-                Bank: State Bank of India, Jamakhandi Branch<br />
+                Bank: State Bank of India, Jamkhandi Branch<br />
                 A/C No.: 30124567890 | IFSC: SBIN0000845
               </div>
               {invoice.payments?.length > 0 && (
@@ -560,9 +556,9 @@ export function ReceiptSheet({ invoice, payment, onClose }) {
       onClose={onClose}
     >
       <Facts rows={[
-        ['Receipt no.', payment.receiptNumber],
+        ['Receipt No.', payment.receiptNumber],
         ['Date', formatDateTime(payment.paidAt)],
-        ['Received from', `${patientName} (${invoice.patient.uhid})`],
+        ['Received from', `${patientName}${invoice.patient?.uhid ? ` (${invoice.patient.uhid})` : ''}`],
         ['Against invoice', invoice.invoiceNumber],
         ['Payment method', titleCase(payment.method)],
         ['Reference', payment.reference],
@@ -579,9 +575,9 @@ export function ReceiptSheet({ invoice, payment, onClose }) {
 const FLAG_NOTE = { LOW: 'Low', HIGH: 'High', CRITICAL: 'Critical', NORMAL: 'Normal' };
 
 export function LabReportSheet({ order, onClose }) {
-  const resulted = order.items.filter(item => item.result);
+  const resulted = (order?.items || []).filter(item => item.result);
   const unverified = resulted.some(item => !item.result.verified);
-  const patientName = fullName(order.patient);
+  const patientName = fullName(order?.patient);
 
   return (
     <Sheet
@@ -593,9 +589,9 @@ export function LabReportSheet({ order, onClose }) {
       onClose={onClose}
     >
       <Facts rows={[
-        ['Order no.', order.orderNumber],
-        ['Patient', `${patientName} (${order.patient.uhid})`],
-        ['Gender / Date of birth', `${titleCase(order.patient.gender)} · ${formatDate(order.patient.dateOfBirth)}`],
+        ['Order No.', order.orderNumber],
+        ['Patient', `${patientName}${order.patient?.uhid ? ` (${order.patient.uhid})` : ''}`],
+        ['Gender / Date of birth', `${titleCase(order.patient?.gender)} · ${formatDate(order.patient?.dateOfBirth)}`],
         ['Ordered', formatDateTime(order.orderedAt)],
         ['Ordered by', order.orderedBy],
         ['Sample barcode', order.samples?.[0]?.barcode]

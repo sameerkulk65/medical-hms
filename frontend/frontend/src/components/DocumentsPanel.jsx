@@ -736,6 +736,10 @@ export default function DocumentsPanel({ patientId, admissionId, claimId, patien
 
       if (problem) throw new Error(`The combined PDF is too large (${formatBytes(pdf.size)}). Remove a page or split the scan.`);
 
+      if (queue.length >= MAX_FILES) {
+        throw new Error(`Remove at least one file from the upload queue first (limit ${MAX_FILES}).`);
+      }
+
       addToQueue([pdf]);
       clearPages();
     } catch (err) {
@@ -746,8 +750,21 @@ export default function DocumentsPanel({ patientId, admissionId, claimId, patien
   }
 
   function pagesAsImages() {
-    addToQueue(pages.map(page => page.file));
-    clearPages();
+    const remaining = MAX_FILES - queue.length;
+    if (remaining <= 0) {
+      setError(`The upload queue already has ${MAX_FILES} files.`);
+      return;
+    }
+
+    const toAdd = pages.slice(0, remaining);
+    addToQueue(toAdd.map(page => page.file));
+    if (toAdd.length === pages.length) {
+      clearPages();
+    } else {
+      toAdd.forEach(page => URL.revokeObjectURL(page.url));
+      setPages(prev => prev.slice(toAdd.length));
+      toast.info(`Added ${toAdd.length} photo(s); ${pages.length - toAdd.length} kept because queue limit is ${MAX_FILES}.`);
+    }
   }
 
   // Uploads the queue one file at a time, so one bad file never blocks the others. Each file shows its own result.

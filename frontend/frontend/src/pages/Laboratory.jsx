@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, describeError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useAsync, useDebounced, formatDateTime, formatMoney, fullName, titleCase } from '../hooks';
@@ -15,9 +15,14 @@ function canAccessLabBilling(can) {
   return can('lab:process') || can('billing:read') || can('billing:create');
 }
 
+function canCreateLabBilling(can) {
+  return can('lab:process') || can('billing:create');
+}
+
 export function LabOrderModal({ patient: presetPatient, initialSelected = [], onClose, onSaved }) {
   const { can } = useAuth();
   const canSeeBilling = canAccessLabBilling(can);
+  const canGenerateBilling = canCreateLabBilling(can);
   const { toast } = useFeedback();
   const tests = useAsync(() => api('/lab/tests').then(res => res.data), []);
   const [patient, setPatient] = useState(presetPatient || null);
@@ -78,7 +83,7 @@ export function LabOrderModal({ patient: presetPatient, initialSelected = [], on
           {canSeeBilling ? `Tests (${selected.length} selected · ${formatMoney(total)})` : `Tests (${selected.length} selected)`}
         </h4>
         {tests.loading ? <Spinner /> : visible.length === 0 ? (
-          <EmptyState title="No tests in the catalogue" hint="Add tests on the Test catalogue tab first." />
+          <EmptyState title="No tests in the catalog" hint="Add tests on the Test catalog tab first." />
         ) : (
           <div className="hms-table-wrap" style={{ maxHeight: 280, overflowY: 'auto' }}>
             <table className="hms-table">
@@ -97,7 +102,7 @@ export function LabOrderModal({ patient: presetPatient, initialSelected = [], on
 
         <div className="hms-modal-actions">
           <button type="button" className="hms-btn ghost" onClick={onClose}>Cancel</button>
-          {canSeeBilling && total > 0 && (
+          {canGenerateBilling && total > 0 && (
             <button type="button" className="hms-btn ghost" disabled={busy} onClick={() => submit(null, true)}>
               {busy ? 'Working…' : 'Create order & invoice'}
             </button>
@@ -189,6 +194,11 @@ function OrderDetail({ order: initial, onClose, onChanged }) {
   const rep = reportBadge(order, nowMs);
   const smp = sampleBadge(order);
 
+  const onChangedRef = useRef(onChanged);
+  useEffect(() => {
+    onChangedRef.current = onChanged;
+  });
+
   useEffect(() => {
     if (!rep.pending && !rep.expired) return undefined;
 
@@ -196,7 +206,7 @@ function OrderDetail({ order: initial, onClose, onChanged }) {
       api(`/lab/orders/${order.id}`)
         .then(res => {
           if (res.data) setOrder(res.data);
-          onChanged();
+          onChangedRef.current?.();
         })
         .catch(() => {});
       return undefined;
@@ -207,7 +217,7 @@ function OrderDetail({ order: initial, onClose, onChanged }) {
     }, 30000);
 
     return () => clearInterval(timer);
-  }, [order.id, rep.pending, rep.expired, onChanged]);
+  }, [order.id, rep.pending, rep.expired]);
 
   async function run(action) {
     setBusy(true);
@@ -627,6 +637,7 @@ function CatalogueTab() {
   const rows = list.data || [];
   const canOrderTests = can('lab:order');
   const canSeeBilling = canAccessLabBilling(can);
+  const canGenerateBilling = canCreateLabBilling(can);
   const toggleSelected = id => setSelectedIds(prev => (prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]));
   const selectedTotal = rows.filter(item => selectedIds.includes(item.id)).reduce((sum, item) => sum + Number(item.price || 0), 0);
 
@@ -638,7 +649,7 @@ function CatalogueTab() {
             <SearchBox value={search} onChange={setSearch} placeholder="Search tests by name or code" />
             {canOrderTests && selectedIds.length > 0 && (
               <button type="button" className="hms-btn primary" onClick={() => setOrderingTests(selectedIds)}>
-                {canSeeBilling
+                {canGenerateBilling
                   ? `Order & generate single invoice (${selectedIds.length} test${selectedIds.length === 1 ? '' : 's'} · ${formatMoney(selectedTotal)})`
                   : `Order selected tests (${selectedIds.length} test${selectedIds.length === 1 ? '' : 's'})`}
               </button>
@@ -649,7 +660,7 @@ function CatalogueTab() {
         </div>
 
         {list.loading && !list.data ? <Spinner /> : rows.length === 0 && !list.error ? (
-          <EmptyState title={query ? 'No tests match' : 'The test catalogue is empty'} hint={can('lab:process') && !query ? 'Add the tests your laboratory performs.' : undefined} />
+          <EmptyState title={query ? 'No tests match' : 'The test catalog is empty'} hint={can('lab:process') && !query ? 'Add the tests your laboratory performs.' : undefined} />
         ) : (
           <div className="hms-table-wrap">
             <table className="hms-table">
@@ -689,7 +700,7 @@ function CatalogueTab() {
                           className="hms-btn small ghost"
                           onClick={() => setOrderingTests(selectedIds.includes(item.id) ? selectedIds : [...selectedIds, item.id])}
                         >
-                          {canSeeBilling ? 'Order / invoice' : 'Order test'}
+                          {canGenerateBilling ? 'Order / invoice' : 'Order test'}
                         </button>
                       </td>
                     )}
@@ -723,14 +734,14 @@ export default function Laboratory() {
 
   return (
     <>
-      <PageHeader title="Laboratory" subtitle="Test requests, sample collection, results and verification" />
+      <PageHeader title="Laboratory" subtitle="Test requests, sample collection, results, and verification" />
       <Tabs
         value={tab}
         onChange={setTab}
         tabs={[
           { value: 'orders', label: 'Lab orders' },
           { value: 'reports', label: 'Lab reports' },
-          { value: 'catalogue', label: 'Test catalogue' }
+          { value: 'catalogue', label: 'Test catalog' }
         ]}
       />
       {tab === 'orders' ? <OrdersTab key="orders" /> : tab === 'reports' ? <OrdersTab key="reports" reportsOnly /> : <CatalogueTab />}

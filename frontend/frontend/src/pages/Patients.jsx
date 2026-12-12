@@ -27,24 +27,24 @@ function validate(form, { bookAppointment, appt }) {
   const emergencyPhone = form.emergencyContactPhone.trim();
   const email = form.email.trim();
 
-  if (!firstName) errors.firstName = 'First name is required';
-  else if (!NAME_PATTERN.test(firstName)) errors.firstName = 'Only letters (A-Z) and spaces are allowed';
+  if (!firstName) errors.firstName = 'First name is required.';
+  else if (!NAME_PATTERN.test(firstName)) errors.firstName = 'Only letters (A-Z) and spaces are allowed.';
 
-  if (!lastName) errors.lastName = 'Last name is required';
-  else if (!NAME_PATTERN.test(lastName)) errors.lastName = 'Only letters (A-Z) and spaces are allowed';
+  if (!lastName) errors.lastName = 'Last name is required.';
+  else if (!NAME_PATTERN.test(lastName)) errors.lastName = 'Only letters (A-Z) and spaces are allowed.';
 
-  if (form.dateOfBirth && (form.dateOfBirth > today || form.dateOfBirth < '1900-01-01')) errors.dateOfBirth = 'Enter a real date of birth, not in the future';
+  if (form.dateOfBirth && (form.dateOfBirth > today || form.dateOfBirth < '1900-01-01')) errors.dateOfBirth = 'Enter a real date of birth, not in the future.';
 
-  if (phone && !PHONE_10_PATTERN.test(phone)) errors.phone = 'Phone number must be exactly 10 digits';
+  if (phone && !PHONE_10_PATTERN.test(phone)) errors.phone = 'Phone number must be exactly 10 digits.';
 
-  if (emergencyName && !NAME_PATTERN.test(emergencyName)) errors.emergencyContactName = 'Only letters (A-Z) and spaces are allowed';
-  if (emergencyPhone && !PHONE_10_PATTERN.test(emergencyPhone)) errors.emergencyContactPhone = 'Phone number must be exactly 10 digits';
+  if (emergencyName && !NAME_PATTERN.test(emergencyName)) errors.emergencyContactName = 'Only letters (A-Z) and spaces are allowed.';
+  if (emergencyPhone && !PHONE_10_PATTERN.test(emergencyPhone)) errors.emergencyContactPhone = 'Phone number must be exactly 10 digits.';
 
-  if (email && !GMAIL_PATTERN.test(email)) errors.email = 'Email must end with @gmail.com';
+  if (email && !GMAIL_PATTERN.test(email)) errors.email = 'Email must end with @gmail.com.';
 
   if (bookAppointment) {
-    if (!appt.doctorId) errors.doctorId = 'Select a doctor for the appointment';
-    if (!appt.start || new Date(appt.start) <= new Date()) errors.start = 'Choose a start time in the future';
+    if (!appt.doctorId) errors.doctorId = 'Select a doctor for the appointment.';
+    if (!appt.start || new Date(appt.start) <= new Date()) errors.start = 'Choose a start time in the future.';
   }
 
   return errors;
@@ -326,14 +326,14 @@ export default function Patients({ navigate, initialSection = 'patients' }) {
 
           {list.loading && !list.data ? <Spinner /> : patients.length === 0 && !list.error ? (
             <EmptyState
-              title={query ? 'No patients match your search' : 'No patients yet'}
-              hint={query ? 'Try a different name, UHID or phone number.' : 'Register the first patient to get started.'}
-              action={!query && can('patients:create') && <button type="button" className="hms-btn primary" onClick={() => setEditing(null)}>Register patient</button>}
+              title={query || filter !== 'ALL' ? 'No patients match your filter' : 'No patients yet'}
+              hint={query || filter !== 'ALL' ? 'Try another search term or switch the filter tab.' : 'Register the first patient to get started.'}
+              action={!query && filter === 'ALL' && can('patients:create') && <button type="button" className="hms-btn primary" onClick={() => setEditing(null)}>Register patient</button>}
             />
           ) : (
             <div className="hms-table-wrap">
               <table className="hms-table">
-                <thead><tr><th>UHID</th><th>Name</th><th>Gender</th><th>Born</th><th>Blood</th><th>Phone</th><th>Status</th><th /></tr></thead>
+                <thead><tr><th>Patient ID (UHID)</th><th>Name</th><th>Gender</th><th>Date of birth</th><th>Blood group</th><th>Phone</th><th>Status</th><th /></tr></thead>
                 <tbody>
                   {patients.map(patient => (
                     <tr key={patient.id}>
@@ -347,7 +347,7 @@ export default function Patients({ navigate, initialSection = 'patients' }) {
                       <td className="actions">
                         {can('appointments:book') && (
                           <>
-                            <button type="button" className="hms-btn small ghost" onClick={() => setBookingFor(patient)}>Book appt</button>{' '}
+                            <button type="button" className="hms-btn small ghost" onClick={() => setBookingFor(patient)}>Book appointment</button>{' '}
                           </>
                         )}
                         <button type="button" className="hms-btn small ghost" onClick={() => navigate(`patients/${patient.id}`)}>View</button>{' '}

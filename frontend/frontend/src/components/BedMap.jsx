@@ -237,7 +237,7 @@ export default function BedMap({
       </div>
 
       {/* Bed Status Legend */}
-      <div className="bedmap-legend" aria-label="Colour key">
+      <div className="bedmap-legend" aria-label="Color key">
         <span>
           <i className="occupied" />
           Occupied
@@ -283,7 +283,7 @@ export default function BedMap({
                   <div>
                     <h5>{ward.name}</h5>
                     <small>
-                      {occupied} occupied · {available} of {beds.length} free
+                      {occupied} occupied · {available} of {beds.length} available
                     </small>
                   </div>
 

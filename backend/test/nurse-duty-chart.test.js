@@ -126,3 +126,53 @@ test('nurse duty scheduling: manual assign, duplicate protection, status update,
     const afterGen = await admin.call('GET', `/dashboard/nurse-duty?date=${date}&wardId=${ward.id}`);
     assert.ok(afterGen.body.data.assignments.length >= 1);
 });
+
+test('nurse duty scheduling: rejects invalid calendar dates and respects single-day approved leaves', async () => {
+    const admin = await app.admin();
+    const nurse = await app.createNurse();
+    const code = uniq('LV');
+    const ward = (await admin.call('POST', '/admissions/wards', { code, name: `Ward ${code}`, type: 'GENERAL' })).body.data;
+
+    await admin.call('POST', `/staff/nurses/${nurse.id}/wards`, { wardId: ward.id });
+    await app.prisma.nurseProfile.update({
+        where: { employeeId: nurse.id },
+        data: { availableShifts: ['MORNING', 'EVENING', 'NIGHT'] }
+    });
+
+    // Invalid calendar date rejected
+    const badDate = await admin.call('GET', '/staff/nurse-schedule?from=2026-02-31&to=2026-03-02');
+    assert.equal(badDate.status, 400);
+
+    // 1-day approved leave on 2026-12-25
+    const leaveDate = '2026-12-25';
+    await app.prisma.leaveRecord.create({
+        data: {
+            employeeId: nurse.id,
+            type: 'CASUAL',
+            startDate: new Date(`${leaveDate}T00:00:00.000Z`),
+            endDate: new Date(`${leaveDate}T00:00:00.000Z`),
+            reason: 'Personal',
+            status: 'APPROVED'
+        }
+    });
+
+    // Manual assign during approved leave rejected with 409
+    const manualRes = await admin.call('POST', '/staff/nurse-schedule', {
+        employeeId: nurse.id,
+        date: leaveDate,
+        shiftType: 'MORNING',
+        wardId: ward.id
+    });
+    assert.equal(manualRes.status, 409, manualRes.text);
+
+    // Auto-generate skips the nurse on the single-day approved leave
+    const genRes = await admin.call('POST', '/staff/nurse-schedule/generate', {
+        from: leaveDate,
+        to: leaveDate,
+        nursesPerShift: 1,
+        wardId: ward.id
+    });
+    assert.equal(genRes.status, 201, genRes.text);
+    const assignedOnLeave = (genRes.body.data.assignments || []).filter(item => item.employeeId === nurse.id);
+    assert.equal(assignedOnLeave.length, 0);
+});

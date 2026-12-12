@@ -4,6 +4,7 @@ const router = express.Router();
 
 const prisma = require('../../config/database');
 const { authenticate } = require('../../middleware/auth.middleware');
+const { preventReadOnlyWrites } = require('../../middleware/permission.middleware');
 const { requirePasswordChangeCompleted } = require('../../middleware/password-change.middleware');
 const { dayRangeInTimeZone } = require('../../utils/time');
 const { patientScopeFilter } = require('../../utils/scope');
@@ -22,7 +23,7 @@ function scopeOf(user, key) {
 const DEFAULT_HOSPITAL = {
     name: 'Shri Krishna Hospital',
     legalName: 'KPME/BGK/2026/00123',
-    address: 'Near Bus Stand, Main Road, Jamakhandi, Dist. Bagalkot, Karnataka - 587301',
+    address: 'Near Bus Stand, Main Road, Jamkhandi, Dist. Bagalkot, Karnataka - 587301',
     phone: '+91 98765 43210',
     email: 'billing@shrikrishnahospital.in'
 };
@@ -42,6 +43,10 @@ router.get('/hospital', authenticate, requirePasswordChangeCompleted, async (req
 
 router.get('/printed', authenticate, requirePasswordChangeCompleted, async (req, res, next) => {
     try {
+        if (!req.user.permissions || req.user.permissions.length === 0) {
+            return res.status(403).json({ success: false, message: 'You do not have permission to view printed records.' });
+        }
+
         const keys = String(req.query.keys || '')
             .split(',')
             .map(item => item.trim())
@@ -72,8 +77,12 @@ router.get('/printed', authenticate, requirePasswordChangeCompleted, async (req,
     }
 });
 
-router.post('/printed', authenticate, requirePasswordChangeCompleted, async (req, res, next) => {
+router.post('/printed', authenticate, requirePasswordChangeCompleted, preventReadOnlyWrites, async (req, res, next) => {
     try {
+        if (!req.user.permissions || req.user.permissions.length === 0) {
+            return res.status(403).json({ success: false, message: 'You do not have permission to record printed documents.' });
+        }
+
         const { docKey, label } = parse(z.object({
             docKey: z.string().trim().min(1).max(120),
             label: z.string().trim().max(200).optional()
@@ -121,6 +130,7 @@ router.get(
             // Patient names are only listed to roles allowed to see every patient.
             const patientScope = scopeOf(req.user, 'patients:read');
             const canListPatients = patientScope === 'ALL';
+            const canCountPatients = patientScope === 'ALL' || patientScope === 'ASSIGNED';
 
             // Under an ASSIGNED scope the patient total counts only the caller's own
             // patients (a doctor's, or the patients in a nurse's wards).
@@ -156,9 +166,11 @@ router.get(
                 todayAppointments,
                 recentPatients
             ] = await Promise.all([
-                prisma.patient.count({
-                    where: patientCountWhere
-                }),
+                canCountPatients
+                    ? prisma.patient.count({
+                        where: patientCountWhere
+                    })
+                    : Promise.resolve(null),
 
                 prisma.employee.count({
                     where: {

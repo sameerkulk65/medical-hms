@@ -84,6 +84,16 @@ router.get(
     staffController.listDepartments
 );
 
+// Add a department from the staff registration / edit workflow
+router.post(
+    '/departments',
+    requirePermission('staff:create'),
+    requireStaffAdministrator,
+    preventReadOnlyWrites,
+    requireTrustedOrigin,
+    staffController.createDepartment
+);
+
 // Register a doctor or nurse
 router.post(
     '/',
@@ -239,7 +249,11 @@ router.post('/nurses/:id/wards/:assignmentId/end', ...wardAssignmentWrite, async
 // ---- Nurse duty scheduling --------------------------------------------
 
 const scheduleDate = z.string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD');
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD')
+    .refine(value => {
+        const dt = new Date(`${value}T00:00:00.000Z`);
+        return !Number.isNaN(dt.getTime()) && dt.toISOString().slice(0, 10) === value;
+    }, 'Date must be a valid calendar date.');
 
 router.get('/nurse-schedule', requirePermission('staff:read'), async (req, res) => {
     const query = parse(z.object({
@@ -386,7 +400,7 @@ router.patch(
 
 router.get('/doctor-followups', async (req, res) => {
     const allowed = ['SUPER_ADMIN', 'HOSPITAL_ADMIN'].includes(req.user.role) ||
-        req.user.permissions.some(item => ['doctors:read', 'staff:read', 'appointments:read'].includes(item.key));
+        req.user.permissions.some(item => ['patients:read', 'appointments:read', 'prescriptions:read', 'discharge:read'].includes(item.key));
 
     if (!allowed) {
         recordAudit({

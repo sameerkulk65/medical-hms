@@ -140,6 +140,8 @@ export function DischargeModal({ admission, onClose, onSaved }) {
     event.preventDefault();
     setError('');
 
+    if (!form.dischargedAt || Number.isNaN(new Date(form.dischargedAt).getTime())) return setError('Enter a valid discharge date and time.');
+    if (!isDoctor && !form.dischargingDoctorId) return setError('Select the discharging doctor.');
     if (!form.finalDiagnosis.trim()) return setError('Enter the discharge diagnosis.');
     if (!form.treatmentSummary.trim()) return setError('Enter the treatment summary.');
     if (new Date(form.dischargedAt) < new Date(admission.admittedAt)) return setError('The discharge time cannot be before the admission time.');
@@ -283,48 +285,50 @@ export function DischargeSummaryModal({ admissionId, autoDownload = false, onClo
                   </div>
                 </div>
               </div>
-              <h3 style={{ margin: 0, letterSpacing: 1, color: '#073b55', textAlign: 'right' }}>Discharge summary</h3>
+              <h3 style={{ margin: 0, letterSpacing: 1, color: '#073b55', textAlign: 'right' }}>Discharge Summary</h3>
             </div>
 
-            <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: 12 }}>
-              <tbody>
-                <tr>
-                  <td style={{ ...cellStyle, width: '50%' }}><strong>UHID No:</strong> {data.admission.patient.uhid}</td>
-                  <td style={{ ...cellStyle, width: '50%' }}><strong>IPD No:</strong> {data.admission.admissionNumber}</td>
-                </tr>
-                <tr>
-                  <td style={cellStyle}><strong>Patient Name:</strong> {patientName}</td>
-                  <td style={cellStyle}><strong>Type:</strong> {titleCase(data.admission.source)}{data.admission.bed?.wardName ? ` (${data.admission.bed.wardName})` : ''}</td>
-                </tr>
-                <tr>
-                  <td style={cellStyle}><strong>Age/Sex:</strong> {ageText(data.admission.patient.dateOfBirth)} / {titleCase(data.admission.patient.gender)}</td>
-                  <td style={cellStyle}><strong>DOA:</strong> {formatDateTime(data.admission.admittedAt)}</td>
-                </tr>
-                <tr>
-                  <td style={cellStyle}><strong>Consultant Name:</strong> {data.summary.doctorName || data.admission.doctor.name}</td>
-                  <td style={cellStyle}><strong>DOS:</strong> {data.summary.proceduresPerformed ? formatDate(data.admission.admittedAt) : '—'}</td>
-                </tr>
-                <tr>
-                  <td style={cellStyle}><strong>Mobile no:</strong> {data.admission.patient.phone || '—'}</td>
-                  <td style={cellStyle}><strong>DOD:</strong> {formatDateTime(data.admission.dischargedAt)}</td>
-                </tr>
-                <tr>
-                  <td style={cellStyle} colSpan={2}><strong>Address:</strong> {data.admission.patient.address || '—'}</td>
-                </tr>
-              </tbody>
-            </table>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: 12 }}>
+                <tbody>
+                  <tr>
+                    <td style={{ ...cellStyle, width: '50%' }}><strong>Patient ID (UHID):</strong> {data.admission.patient.uhid}</td>
+                    <td style={{ ...cellStyle, width: '50%' }}><strong>IPD No.:</strong> {data.admission.admissionNumber}</td>
+                  </tr>
+                  <tr>
+                    <td style={cellStyle}><strong>Patient Name:</strong> {patientName}</td>
+                    <td style={cellStyle}><strong>Admission Type:</strong> {titleCase(data.admission.source)}{data.admission.bed?.wardName ? ` (${data.admission.bed.wardName})` : ''}</td>
+                  </tr>
+                  <tr>
+                    <td style={cellStyle}><strong>Age / Gender:</strong> {ageText(data.admission.patient.dateOfBirth)} / {titleCase(data.admission.patient.gender)}</td>
+                    <td style={cellStyle}><strong>Admission Date (DOA):</strong> {formatDateTime(data.admission.admittedAt)}</td>
+                  </tr>
+                  <tr>
+                    <td style={cellStyle}><strong>Consultant Name:</strong> {data.summary.doctorName || data.admission.doctor.name}</td>
+                    <td style={cellStyle}><strong>Procedures:</strong> {data.summary.proceduresPerformed ? 'Performed (see details)' : 'None'}</td>
+                  </tr>
+                  <tr>
+                    <td style={cellStyle}><strong>Mobile No.:</strong> {data.admission.patient.phone || '—'}</td>
+                    <td style={cellStyle}><strong>Discharge Date (DOD):</strong> {formatDateTime(data.admission.dischargedAt)}</td>
+                  </tr>
+                  <tr>
+                    <td style={cellStyle} colSpan={2}><strong>Address:</strong> {data.admission.patient.address || '—'}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
 
             <div style={sectionHead}>Final Diagnosis</div>
             <div style={{ whiteSpace: 'pre-wrap' }}>{data.summary.finalDiagnosis}</div>
 
-            <div style={sectionHead}>History</div>
+            <div style={sectionHead}>Clinical History &amp; Treatment Summary</div>
             <div style={{ whiteSpace: 'pre-wrap' }}>
               {data.admission.reason && <><strong>Admission complaint:</strong> {data.admission.reason}{'\n'}</>}
               {data.admission.diagnosisOnAdmission && <><strong>Diagnosis on admission:</strong> {data.admission.diagnosisOnAdmission}{'\n'}</>}
               {data.summary.treatmentSummary}
             </div>
 
-            <div style={sectionHead}>Physical findings on admission</div>
+            <div style={sectionHead}>Physical Findings on Admission</div>
             <div style={{ whiteSpace: 'pre-wrap' }}>
               {vitalsText || 'Vitals recorded in inpatient chart.'}
               {data.summary.notes ? `\n${data.summary.notes}` : ''}
@@ -337,30 +341,30 @@ export function DischargeSummaryModal({ admissionId, autoDownload = false, onClo
               </>
             )}
 
-            <div style={sectionHead}>Treatment on discharge</div>
+            <div style={sectionHead}>Treatment on Discharge</div>
             <div style={{ whiteSpace: 'pre-wrap' }}>
               {data.summary.medicinesAdvised || 'Continue advised medications.'}
               {data.summary.followUpInstructions ? `\n\n${data.summary.followUpInstructions}` : ''}
-              {data.hospital.phone ? `\nIn case of any deviation, extreme pain or emergency visit ${data.hospital.name}.\nEmergency number: ${data.hospital.phone}` : ''}
+              {data.hospital.phone ? `\nIn case of any deviation, extreme pain, or emergency, visit ${data.hospital.name}.\nEmergency number: ${data.hospital.phone}` : ''}
             </div>
 
-            <div style={sectionHead}>Condition on discharge</div>
+            <div style={sectionHead}>Condition on Discharge</div>
             <div>{titleCase(data.summary.conditionAtDischarge)}</div>
 
-            <div style={sectionHead}>Follow up on</div>
+            <div style={sectionHead}>Follow-Up Date</div>
             <div>{data.summary.followUpDate ? formatDate(data.summary.followUpDate) : 'As advised / Review on SOS'}</div>
 
             <div style={sectionHead}>Disclaimer</div>
             <div style={{ fontSize: 12, color: '#333' }}>
-              As this is a summary sheet there will be omission of details of the actual treatment given to the patient. Hence this cannot be used for medicolegal procedure. The discharge summary along with safe medication administration, general infection control practices at home, diet advice, and emergency instructions have been explained to me/my patient in my native language Kannada. All investigations done and reports have been handed to me/my patient.
+              As this is a summary sheet, there will be omission of details of the actual treatment given to the patient. Hence, this cannot be used for medicolegal procedures. The discharge summary along with safe medication administration, general infection control practices at home, diet advice, and emergency instructions have been explained to me/my patient in my native language Kannada. All investigations done and reports have been handed to me/my patient.
             </div>
             <div style={{ fontSize: 12, color: '#222', marginTop: 6, whiteSpace: 'pre-wrap' }}>{KANNADA_DISCLAIMER}</div>
 
-            <div style={{ marginTop: 32, display: 'flex', justifyContent: 'space-between', gap: 24 }}>
+            <div style={{ marginTop: 32, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 24 }}>
               <div>Prepared {formatDateTime(data.summary.createdAt)}</div>
               <div style={{ textAlign: 'right' }}>
-                <div style={{ borderTop: '1px solid #111', paddingTop: 4, minWidth: 220 }}>
-                  {data.summary.doctorName}<br />Reg. no. {data.summary.doctorRegNo}
+                <div style={{ borderTop: '1px solid #111', paddingTop: 4, minWidth: 180 }}>
+                  {data.summary.doctorName}{data.summary.doctorRegNo ? (<><br />Reg. No.: {data.summary.doctorRegNo}</>) : null}
                 </div>
               </div>
             </div>
@@ -612,10 +616,10 @@ function WardModal({ ward, onClose, onSaved }) {
 
 const BED_TONE = { AVAILABLE: 'success', OCCUPIED: 'danger', CLEANING: 'warning', MAINTENANCE: 'neutral', RESERVED: 'info' };
 
-function WardsTab({ onOpenAdmission, onWardsChanged }) {
+function WardsTab({ onOpenAdmission, onWardsChanged, refreshKey }) {
   const { user, can } = useAuth();
   const { toast } = useFeedback();
-  const wards = useAsync(() => api('/admissions/wards').then(res => res.data || []), []);
+  const wards = useAsync(() => api('/admissions/wards').then(res => res.data || []), [refreshKey]);
   const [dialog, setDialog] = useState(null);
   const [showBedMap, setShowBedMap] = useState(false);
   const isAdmin = user.role === 'SUPER_ADMIN' || user.role === 'HOSPITAL_ADMIN';
@@ -742,13 +746,14 @@ export default function Admissions() {
   const [admitting, setAdmitting] = useState(false);
   const [openId, setOpenId] = useState(null);
   const [initialTab, setInitialTab] = useState('overview');
+  const [wardsVersion, setWardsVersion] = useState(0);
   const query = useDebounced(search);
 
   const summary = useAsync(() => api('/admissions/summary').then(res => res.data), []);
   const status = tab === 'current' ? 'ACTIVE' : '';
   const list = useAsync(() => (tab === 'wards' ? Promise.resolve(null) : api('/admissions', { params: { page, limit: 12, status, search: query } })), [tab, page, query]);
   const rows = list.data?.data || [];
-  const refresh = () => { list.reload(); summary.reload(); };
+  const refresh = () => { list.reload(); summary.reload(); setWardsVersion(v => v + 1); };
 
   return (
     <>
@@ -767,7 +772,7 @@ export default function Admissions() {
 
       <Tabs value={tab} onChange={value => { setTab(value); setPage(1); }} tabs={[{ value: 'current', label: 'Current admissions' }, { value: 'all', label: 'All admissions' }, ...(can('wards:read') ? [{ value: 'wards', label: 'Wards & beds' }] : [])]} />
 
-      {tab === 'wards' ? <WardsTab onOpenAdmission={id => { setInitialTab('overview'); setOpenId(id); }} onWardsChanged={summary.reload} /> : (
+      {tab === 'wards' ? <WardsTab onOpenAdmission={id => { setInitialTab('overview'); setOpenId(id); }} onWardsChanged={summary.reload} refreshKey={wardsVersion} /> : (
         <Panel flush>
           <div className="hms-panel-body">
             <div className="hms-toolbar"><SearchBox value={search} onChange={value => { setSearch(value); setPage(1); }} placeholder="Search patient, UHID or admission number" /></div>

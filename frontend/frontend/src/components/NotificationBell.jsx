@@ -45,6 +45,12 @@ export default function NotificationBell({ navigate }) {
   const wrapRef = useRef(null);
 
   useEffect(() => {
+    const closeOnNav = () => setOpen(false);
+    window.addEventListener('hashchange', closeOnNav);
+    return () => window.removeEventListener('hashchange', closeOnNav);
+  }, []);
+
+  useEffect(() => {
     if (!open) return undefined;
 
     const onMouseDown = event => {

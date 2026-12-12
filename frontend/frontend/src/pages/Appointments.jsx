@@ -172,7 +172,9 @@ function RescheduleModal({ appointment, onClose, onSaved }) {
     event.preventDefault();
     setError('');
 
-    if (new Date(start) <= new Date()) return setError('Choose a start time in the future.');
+    if (!start || Number.isNaN(new Date(start).getTime()) || new Date(start) <= new Date()) {
+      return setError('Choose a valid start time in the future.');
+    }
 
     setBusy(true);
 
@@ -295,7 +297,7 @@ export function AppointmentTable({ rows, onChanged, compact }) {
       <div className="hms-table-wrap">
         <table className="hms-table">
           <thead>
-            <tr><th>Appointment</th><th>When</th>{!compact && <th>Patient</th>}<th>Doctor</th><th>Type</th><th>Status</th><th /></tr>
+            <tr><th>Appointment</th><th>Appointment Date</th>{!compact && <th>Patient</th>}<th>Doctor</th><th>Type</th><th>Status</th><th /></tr>
           </thead>
           <tbody>
             {rows.map(item => {
@@ -357,15 +359,16 @@ export function AppointmentsPanel({ externalBooking, onExternalBookingClose }) {
   const [printRx, setPrintRx] = useState(null);
   const query = useDebounced(search);
 
+  const badRange = Boolean(from && to && from > to);
   const list = useAsync(
-    () => api('/appointments', {
+    () => (badRange ? Promise.resolve({ data: [], pagination: null }) : api('/appointments', {
       params: {
         page, limit: 12, search: query, status,
         from: from ? new Date(`${from}T00:00:00`).toISOString() : '',
         to: to ? new Date(`${to}T23:59:59`).toISOString() : ''
       }
-    }),
-    [page, query, status, from, to]
+    })),
+    [page, query, status, from, to, badRange]
   );
 
   const rows = list.data?.data || [];
@@ -382,10 +385,11 @@ export function AppointmentsPanel({ externalBooking, onExternalBookingClose }) {
               <option value="">All statuses</option>
               {STATUSES.map(item => <option key={item} value={item}>{titleCase(item)}</option>)}
             </select>
-            <input type="date" className="hms-input" style={{ width: 'auto' }} value={from} onChange={event => { setFrom(event.target.value); setPage(1); }} aria-label="From date" />
-            <input type="date" className="hms-input" style={{ width: 'auto' }} value={to} onChange={event => { setTo(event.target.value); setPage(1); }} aria-label="To date" />
+            <input type="date" className="hms-input" style={{ width: 'auto' }} value={from} max={to || undefined} onChange={event => { setFrom(event.target.value); setPage(1); }} aria-label="From date" />
+            <input type="date" className="hms-input" style={{ width: 'auto' }} value={to} min={from || undefined} onChange={event => { setTo(event.target.value); setPage(1); }} aria-label="To date" />
             {filtered && <button type="button" className="hms-btn small ghost" onClick={() => { setSearch(''); setStatus(''); setFrom(''); setTo(''); setPage(1); }}>Clear filters</button>}
           </div>
+          {badRange && <div className="hms-error" role="alert">End date must not be before the start date.</div>}
           <ErrorBanner error={list.error} onRetry={list.reload} />
         </div>
 

@@ -1,34 +1,47 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-// Hash router: #/patients, #/patients/<id>. No dependency, survives reloads.
-function parseHash(hash) {
-  return hash.replace(/^#\/?/, '').split('?')[0].split('/').filter(Boolean);
+// Hash router: #/patients, #/patients/<id>. Also supports direct path URLs like /reset-password?token=...
+function parseHash(hash, pathname = '') {
+  const cleaned = String(hash || '').replace(/^[#/]+/, '').split('?')[0].split('/').filter(Boolean);
+
+  if (cleaned.length > 0) return cleaned;
+
+  return String(pathname || '').replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
 }
 
-// Query part of the hash: #/reset-password?token=abc gives { token: 'abc' }.
-// It lives after the # so browsers never send it to any server.
+// Query part of the hash or search: #/reset-password?token=abc or /reset-password?token=abc.
 export function getHashParams() {
-  const query = window.location.hash.split('?')[1] || '';
+  const hashQuery = window.location.hash.split('?')[1] || '';
 
-  return new URLSearchParams(query);
+  if (hashQuery) return new URLSearchParams(hashQuery);
+
+  return new URLSearchParams(window.location.search.replace(/^\?/, ''));
 }
 
 export function useHashRoute() {
-  // The whole hash is tracked (not only the path), so a change of the query part,
-  // for example a different ?token=, re-renders the page too.
-  const [hash, setHash] = useState(() => window.location.hash);
-  const segments = useMemo(() => parseHash(hash), [hash]);
+  // Track both hash and pathname so email reset links resolve cleanly even without #.
+  const [locationKey, setLocationKey] = useState(() => `${window.location.pathname}${window.location.search}${window.location.hash}`);
+  const segments = useMemo(() => parseHash(window.location.hash, window.location.pathname), [locationKey]);
 
   useEffect(() => {
-    const onChange = () => setHash(window.location.hash);
+    const onChange = () => setLocationKey(`${window.location.pathname}${window.location.search}${window.location.hash}`);
 
     window.addEventListener('hashchange', onChange);
+    window.addEventListener('popstate', onChange);
 
-    return () => window.removeEventListener('hashchange', onChange);
+    return () => {
+      window.removeEventListener('hashchange', onChange);
+      window.removeEventListener('popstate', onChange);
+    };
   }, []);
 
   const navigate = useCallback(path => {
-    window.location.hash = `/${path.replace(/^\/+/, '')}`;
+    const target = `/${path.replace(/^\/+/, '')}`;
+    if (window.location.pathname !== '/' && window.history?.replaceState) {
+      window.history.replaceState(null, '', `/${window.location.search}#${target}`);
+    }
+    window.location.hash = target;
+    setLocationKey(`${window.location.pathname}${window.location.search}${window.location.hash}`);
   }, []);
 
   return { segments, navigate };

@@ -6,6 +6,7 @@ const { authenticate } = require('../../middleware/auth.middleware');
 const { requirePermission, preventReadOnlyWrites } = require('../../middleware/permission.middleware');
 const { requirePasswordChangeCompleted } = require('../../middleware/password-change.middleware');
 const { validateUuidParam } = require('../../middleware/validate.middleware');
+const { scopeOf } = require('../../utils/scope');
 const { HttpError } = require('../../utils/http-error');
 const { recordAudit } = require('../../utils/audit');
 const { parse, paging, pageMeta } = require('../../utils/parse');
@@ -28,7 +29,7 @@ function audit(req, action, entityType, entityId, summary) {
 // ---- Wards and beds ---------------------------------------------------------------------
 
 router.get('/wards', requirePermission('wards:read'), async (req, res) => {
-    res.json({ success: true, data: await service.listWards() });
+    res.json({ success: true, data: await service.listWards(req.user) });
 });
 
 router.get('/departments', requirePermission('admissions:read'), async (req, res) => {
@@ -155,8 +156,9 @@ router.post('/', requirePermission('admissions:create'), preventReadOnlyWrites, 
 router.post('/:id/transfer', requirePermission('beds:allocate'), preventReadOnlyWrites, async (req, res) => {
     const data = parse(z.object({ bedId: z.string().uuid({ message: 'Select a bed' }), reason: text(300, 'Reason') }), req.body);
 
-    // Scope check first: the admission must be one the caller may see.
-    await service.getAdmission(req.params.id, req.user, req.permissionScope);
+    // Scope check first: enforce patient/admission visibility alongside beds:allocate.
+    const admissionScope = scopeOf(req.user, 'admissions:read') || req.permissionScope;
+    await service.getAdmission(req.params.id, req.user, admissionScope);
 
     const admission = await service.transferBed(req.params.id, req.user, data);
 

@@ -319,6 +319,13 @@ async function getAppointmentById(id) {
     return appointment;
 }
 
+async function patientMatchesFilter(patientId, filter) {
+    if (!filter || Object.keys(filter).length === 0) return true;
+    if (typeof prisma.patient?.findFirst !== 'function') return true;
+    const found = await prisma.patient.findFirst({ where: { id: patientId, ...filter }, select: { id: true } });
+    return Boolean(found);
+}
+
 async function getAppointmentPrescriptionSheet(id) {
     const appointment = await getAppointmentById(id);
 
@@ -661,6 +668,8 @@ module.exports = {
     mapSlotConflict,
     getAppointments,
     getAppointmentById,
+    patientMatchesFilter,
+    getAppointmentPrescriptionSheet,
     getAppointmentPrescriptionSheet,
     updateAppointment,
     cancelAppointment,

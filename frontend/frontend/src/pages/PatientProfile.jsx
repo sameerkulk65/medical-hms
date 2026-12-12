@@ -19,12 +19,13 @@ function age(dateOfBirth) {
   if (!dateOfBirth) return '—';
 
   const born = new Date(dateOfBirth);
+  if (Number.isNaN(born.getTime())) return '—';
   const now = new Date();
   let years = now.getFullYear() - born.getFullYear();
 
   if (now < new Date(now.getFullYear(), born.getMonth(), born.getDate())) years -= 1;
 
-  return `${years} years`;
+  return years >= 0 ? `${years} years` : '—';
 }
 
 function TabData({ loader, deps, empty, children }) {
@@ -63,7 +64,7 @@ function PatientPrescriptionTable({ rows, onPrint }) {
 }
 
 export default function PatientProfile({ patientId, navigate }) {
-  const { can } = useAuth();
+  const { user, can } = useAuth();
   const { toast, confirm } = useFeedback();
   const [tab, setTab] = useState('overview');
   const [dialog, setDialog] = useState(null);
@@ -81,12 +82,12 @@ export default function PatientProfile({ patientId, navigate }) {
 
   const tabs = [
     { value: 'overview', label: 'Overview' },
-    ...(can('reports:read') ? [{ value: 'clinical', label: 'Clinical record' }] : []),
+    ...(can('reports:read') ? [{ value: 'clinical', label: 'Medical records' }] : []),
     ...(can('appointments:read') ? [{ value: 'appointments', label: 'Appointments' }] : []),
-    ...(can('lab:read') ? [{ value: 'lab', label: 'Lab tests' }] : []),
+    ...(can('lab:read') ? [{ value: 'lab', label: 'Laboratory tests' }] : []),
     ...(can('prescriptions:read') ? [{ value: 'prescriptions', label: 'Prescriptions' }] : []),
     ...(can('billing:read') ? [{ value: 'billing', label: 'Invoices' }] : []),
-    ...(['reports:read', 'reports:upload', 'admissions:read', 'discharge:read', 'insurance:read'].some(key => can(key)) ? [{ value: 'documents', label: 'Documents' }] : []),
+    ...(['reports:read', 'reports:upload', 'admissions:read', 'discharge:read', 'insurance:read', 'lab:read', 'prescriptions:read'].some(key => can(key)) ? [{ value: 'documents', label: 'Documents' }] : []),
     ...(can('admissions:read') ? [{ value: 'admissions', label: 'Admissions' }] : []),
     ...(can('insurance:read') ? [{ value: 'insurance', label: 'Insurance' }] : [])
   ];
@@ -130,7 +131,7 @@ export default function PatientProfile({ patientId, navigate }) {
             </button>
             {can('appointments:book') && <button type="button" className="hms-btn ghost" onClick={() => setDialog('appointment')}>Book appointment</button>}
             {can('lab:order') && <button type="button" className="hms-btn ghost" onClick={() => setDialog('lab')}>Order lab test</button>}
-            {can('prescriptions:write') && <button type="button" className="hms-btn ghost" onClick={() => setDialog('prescription')}>New prescription</button>}
+            {can('prescriptions:write') && Boolean(user?.employeeId) && <button type="button" className="hms-btn ghost" onClick={() => setDialog('prescription')}>New prescription</button>}
             {can('billing:create') && <button type="button" className="hms-btn ghost" onClick={() => setDialog('invoice')}>Create invoice</button>}
             {can('admissions:create') && can('beds:allocate') && <button type="button" className="hms-btn ghost" onClick={() => setDialog('admit')}>Admit patient</button>}
             {can('patients:update') && <button type="button" className="hms-btn primary" onClick={() => setDialog('edit')}>Edit</button>}
@@ -154,7 +155,7 @@ export default function PatientProfile({ patientId, navigate }) {
               <div style={{ gridColumn: '1 / -1' }}><dt>Address</dt><dd>{patient.address || '—'}</dd></div>
             </dl>
           </Panel>
-          <Panel title="Medical and emergency">
+          <Panel title="Medical & emergency contacts">
             <dl className="hms-details">
               <div style={{ gridColumn: '1 / -1' }}><dt>Known allergies</dt><dd>{patient.allergies || 'None recorded'}</dd></div>
               <div><dt>Emergency contact</dt><dd>{patient.emergencyContactName || '—'}</dd></div>
@@ -168,7 +169,7 @@ export default function PatientProfile({ patientId, navigate }) {
 
       {tab === 'appointments' && (
         <Panel title="Appointment history" flush>
-          <TabData key={version} loader={() => api('/appointments', { params: { patientId, limit: 50 } }).then(res => res.data)} deps={[patientId, version]} empty="No appointments for this patient">
+          <TabData loader={() => api('/appointments', { params: { patientId, limit: 50 } }).then(res => res.data)} deps={[patientId, version]} empty="No appointments for this patient">
             {(rows, reload) => <AppointmentTable rows={rows} compact onChanged={reload} />}
           </TabData>
         </Panel>
@@ -206,7 +207,7 @@ export default function PatientProfile({ patientId, navigate }) {
 
       {tab === 'admissions' && (
         <Panel title="Admissions and discharges" flush>
-          <TabData loader={() => api('/admissions', { params: { search: patient.uhid, limit: 50 } }).then(res => res.data.filter(item => item.patient.id === patientId))} deps={[patientId, version]} empty="This patient has not been admitted">
+          <TabData loader={() => api('/admissions', { params: { patientId, limit: 50 } }).then(res => res.data)} deps={[patientId, version]} empty="This patient has not been admitted">
             {rows => <AdmissionTable rows={rows} onOpen={item => setOpenAdmission(item.id)} />}
           </TabData>
         </Panel>
@@ -231,10 +232,10 @@ export default function PatientProfile({ patientId, navigate }) {
       {printRegistration && <RegistrationSheet patient={patient} onClose={() => setPrintRegistration(false)} />}
       {dialog === 'admit' && <AdmitModal patient={patient} onClose={() => setDialog(null)} onSaved={admission => { bump(); setTab('admissions'); setOpenAdmission(admission.id); }} />}
       {dialog === 'policy' && <PolicyModal patient={patient} onClose={() => setDialog(null)} onSaved={() => { bump(); setTab('insurance'); }} />}
-      {openAdmission && <AdmissionDetail admissionId={openAdmission} onClose={() => { setOpenAdmission(null); setVersion(value => value + 1); }} onChanged={() => setVersion(value => value + 1)} />}
+      {openAdmission && <AdmissionDetail admissionId={openAdmission} onClose={() => setOpenAdmission(null)} onChanged={() => setVersion(value => value + 1)} />}
       {dialog === 'edit' && <PatientFormModal patient={patient} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); patientState.reload(); }} />}
       {dialog === 'appointment' && <AppointmentFormModal patient={patient} onClose={() => setDialog(null)} onSaved={() => { bump(); setTab('appointments'); }} />}
-      {dialog === 'lab' && <LabOrderModal patient={patient} onClose={() => setDialog(null)} onSaved={() => { bump(); setTab('lab'); }} />}
+      {dialog === 'lab' && <LabOrderModal patient={patient} onClose={() => setDialog(null)} onSaved={invoice => { bump(); setTab('lab'); if (invoice?.id) setOpenInvoice(invoice.id); }} />}
       {dialog === 'prescription' && <PrescriptionModal patient={patient} onClose={() => setDialog(null)} onSaved={() => { bump(); setTab('prescriptions'); }} />}
       {dialog === 'invoice' && <InvoiceModal patient={patient} onClose={() => setDialog(null)} onSaved={invoice => { bump(); setTab('billing'); setOpenInvoice(invoice.id); }} />}
       {openLab && <LabOrderDetail order={openLab} onClose={() => { setOpenLab(null); setVersion(value => value + 1); }} onChanged={() => setVersion(value => value + 1)} />}

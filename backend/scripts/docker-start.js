@@ -72,13 +72,14 @@ async function inspectExistingDatabase() {
 
         let seed = true;
         if (!migrate) {
-            const [roleCount, permissionCount, assignmentCount, hospital] = await Promise.all([
+            const [roleCount, permissionCount, assignmentCount, hospital, deptCount] = await Promise.all([
                 prisma.role.count(),
                 prisma.permission.count(),
                 prisma.rolePermission.count(),
-                prisma.hospitalSettings.findUnique({ where: { id: 'singleton' }, select: { id: true } })
+                prisma.hospitalSettings.findUnique({ where: { id: 'singleton' }, select: { id: true } }),
+                prisma.department.count()
             ]);
-            seed = !(roleCount >= 10 && permissionCount >= 80 && assignmentCount > 0 && hospital);
+            seed = !(roleCount >= 10 && permissionCount >= 80 && assignmentCount > 0 && hospital && deptCount > 0);
         }
 
         return { migrate, seed, applied: verification.applied };

@@ -264,18 +264,28 @@ function PolicyDetail({ policyId, onClose, onChanged }) {
 
               <h4 style={{ margin: '18px 0 8px' }}>Claims on this policy</h4>
               {policy.claims.length === 0 ? <p className="hms-muted">No claims yet.</p> : (
-                <table className="hms-table"><tbody>{policy.claims.map(item => <tr key={item.id}><td>{item.claimNumber}</td><td>{item.invoiceNumber}</td><td className="num">{money(item.claimedAmount)}</td><td><StatusBadge value={item.status} /></td></tr>)}</tbody></table>
+                <div className="hms-table-wrap">
+                  <table className="hms-table">
+                    <thead><tr><th>Claim no.</th><th>Invoice</th><th className="num">Claimed</th><th>Status</th></tr></thead>
+                    <tbody>{policy.claims.map(item => <tr key={item.id}><td>{item.claimNumber}</td><td>{item.invoiceNumber}</td><td className="num">{money(item.claimedAmount)}</td><td><StatusBadge value={item.status} /></td></tr>)}</tbody>
+                  </table>
+                </div>
               )}
               <h4 style={{ margin: '18px 0 8px' }}>Pre-authorizations</h4>
               {policy.preAuthorizations.length === 0 ? <p className="hms-muted">None.</p> : (
-                <table className="hms-table"><tbody>{policy.preAuthorizations.map(item => <tr key={item.id}><td>{item.preAuthNumber}</td><td className="num">{money(item.requestedAmount)}</td><td><StatusBadge value={item.status} /></td></tr>)}</tbody></table>
+                <div className="hms-table-wrap">
+                  <table className="hms-table">
+                    <thead><tr><th>Pre-auth no.</th><th className="num">Requested</th><th>Status</th></tr></thead>
+                    <tbody>{policy.preAuthorizations.map(item => <tr key={item.id}><td>{item.preAuthNumber}</td><td className="num">{money(item.requestedAmount)}</td><td><StatusBadge value={item.status} /></td></tr>)}</tbody>
+                  </table>
+                </div>
               )}
             </>
           )}
 
           {tab === 'verify' && (
             <>
-              <p className="hms-muted">Record what the insurer confirmed (phone, portal or letter). This system does not contact insurers, so nothing here is a live check.</p>
+              <p className="hms-muted">Record what the insurer confirmed (phone, portal, or letter). This system does not contact insurers, so nothing here is a live check.</p>
               {can('insurance:manage') && <VerificationForm policyId={policy.id} onSaved={() => { state.reload(); onChanged(); }} />}
               <h4 style={{ margin: '18px 0 8px' }}>Verification history</h4>
               {policy.verifications.length === 0 ? <EmptyState title="Not verified yet" /> : (
@@ -483,7 +493,12 @@ function PreAuthDetail({ id, onClose, onChanged }) {
               </dl>
 
               <h4 style={{ margin: '18px 0 8px' }}>History</h4>
-              <table className="hms-table"><tbody>{item.events.map(event => <tr key={event.id}><td>{formatDateTime(event.at)}</td><td><StatusBadge value={event.status} /></td><td>{event.note || '—'}</td><td>{event.by || '—'}</td></tr>)}</tbody></table>
+              <div className="hms-table-wrap">
+                <table className="hms-table">
+                  <thead><tr><th>When</th><th>Status</th><th>Note</th><th>By</th></tr></thead>
+                  <tbody>{item.events.map(event => <tr key={event.id}><td>{formatDateTime(event.at)}</td><td><StatusBadge value={event.status} /></td><td>{event.note || '—'}</td><td>{event.by || '—'}</td></tr>)}</tbody>
+                </table>
+              </div>
 
               {can('insurance:manage') && item.nextStatuses.length > 0 && !step && (
                 <div className="hms-modal-actions" style={{ flexWrap: 'wrap' }}>
@@ -723,7 +738,12 @@ function ClaimDetail({ id, onClose, onChanged }) {
               </dl>
 
               <h4 style={{ margin: '18px 0 8px' }}>Status history</h4>
-              <table className="hms-table"><tbody>{claim.events.map(event => <tr key={event.id}><td>{formatDateTime(event.at)}</td><td><StatusBadge value={event.status} /></td><td>{event.note || '—'}</td><td>{event.by || '—'}</td></tr>)}</tbody></table>
+              <div className="hms-table-wrap">
+                <table className="hms-table">
+                  <thead><tr><th>When</th><th>Status</th><th>Note</th><th>By</th></tr></thead>
+                  <tbody>{claim.events.map(event => <tr key={event.id}><td>{formatDateTime(event.at)}</td><td><StatusBadge value={event.status} /></td><td>{event.note || '—'}</td><td>{event.by || '—'}</td></tr>)}</tbody>
+                </table>
+              </div>
 
               {manage && claim.nextStatuses.length > 0 && !step && (
                 <div className="hms-modal-actions" style={{ flexWrap: 'wrap' }}>

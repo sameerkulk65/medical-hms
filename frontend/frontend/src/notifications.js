@@ -101,7 +101,17 @@ export function useNotifications({ announceCritical = false } = {}) {
   }, [hasAccess, userId, announceCritical, toast]);
 
   useEffect(() => {
-    if (!hasAccess) return undefined;
+    if (!hasAccess) {
+      setState({
+        items: [],
+        counts: { total: 0, critical: 0, appointments: 0, followups: 0, lab: 0 },
+        loading: false,
+        error: null
+      });
+      seenCriticalRef.current = new Set();
+      initializedRef.current = false;
+      return undefined;
+    }
 
     load();
     const timer = window.setInterval(() => {

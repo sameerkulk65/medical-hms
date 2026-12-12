@@ -95,9 +95,14 @@ function RecordsTab() {
                   <td>{item.followUpDate ? formatDate(item.followUpDate) : '—'}</td>
                   <td className="actions">
                     <button type="button" className="hms-btn small ghost" onClick={() => setSummaryId(item.admissionId)}>
-                      {isPrinted(`discharge:${item.admissionId}`) ? 'Summary / print (Printed)' : 'Summary / print'}
-                    </button>{' '}
-                    <button type="button" className="hms-btn small ghost" onClick={() => setDetail(item.admissionId)}>Documents</button>
+                      {isPrinted(`discharge:${item.admissionId}`) ? 'Summary / Print (Printed)' : 'Summary / Print'}
+                    </button>
+                    {can('admissions:read') && (
+                      <>
+                        {' '}
+                        <button type="button" className="hms-btn small ghost" onClick={() => setDetail(item.admissionId)}>Documents</button>
+                      </>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -108,7 +113,7 @@ function RecordsTab() {
       <Pagination pagination={list.data?.pagination} onPage={setPage} />
 
       {summaryId && <DischargeSummaryModal admissionId={summaryId} onClose={() => setSummaryId(null)} />}
-      {detail && <AdmissionDetail admissionId={detail} initialTab="documents" onClose={() => setDetail(null)} />}
+      {detail && <AdmissionDetail admissionId={detail} initialTab="documents" onClose={() => setDetail(null)} onChanged={list.reload} />}
     </Panel>
   );
 }
@@ -120,11 +125,11 @@ export default function Discharges() {
 
   return (
     <>
-      <PageHeader title="Discharge Management" subtitle="Discharge admitted patients, print summaries and review discharge history" />
+      <PageHeader title="Discharge Management" subtitle="Discharge admitted patients, print summaries, and review discharge history" />
 
       {summary.data && (
         <div className="hms-stats">
-          <StatCard label="Awaiting discharge" value={summary.data.currentlyAdmitted} hint="admitted or under treatment" tone={summary.data.currentlyAdmitted ? 'warning' : 'success'} />
+          <StatCard label="Awaiting discharge" value={summary.data.currentlyAdmitted} hint="Admitted or under treatment" tone={summary.data.currentlyAdmitted ? 'warning' : 'success'} />
           <StatCard label="Discharged today" value={summary.data.dischargedToday} tone="success" />
         </div>
       )}

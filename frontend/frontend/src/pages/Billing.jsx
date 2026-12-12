@@ -21,6 +21,7 @@ export function InvoiceModal({ patient: presetPatient, onClose, onSaved }) {
   const [tax, setTax] = useState('0');
   const [dueDate, setDueDate] = useState('');
   const [billable, setBillable] = useState(null);
+  const [billableError, setBillableError] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -31,13 +32,13 @@ export function InvoiceModal({ patient: presetPatient, onClose, onSaved }) {
     if (!patient) return undefined;
 
     api(`/billing/patients/${patient.id}/billable`)
-      .then(res => { if (!cancelled) setBillable(res.data); })
-      .catch(err => { if (!cancelled) setError(describeError(err)); });
+      .then(res => { if (!cancelled) { setBillableError(''); setBillable(res.data); } })
+      .catch(err => { if (!cancelled) setBillableError(describeError(err)); });
 
     return () => { cancelled = true; };
   }, [patient]);
 
-  const pickPatient = value => { setPatient(value); setLines([]); setBillable(null); };
+  const pickPatient = value => { setPatient(value); setLines([]); setBillable(null); setBillableError(''); setError(''); };
 
   const subtotal = lines.reduce((sum, line) => sum + cents(line.unitPrice) * Number(line.quantity || 0), 0);
   const total = subtotal - cents(discount) + cents(tax);
@@ -54,11 +55,13 @@ export function InvoiceModal({ patient: presetPatient, onClose, onSaved }) {
     if (lines.length === 0) return setError('Add at least one line.');
 
     for (const [index, line] of lines.entries()) {
-      if (!line.description.trim() || !(Number(line.quantity) >= 1) || !(Number(line.unitPrice) >= 0)) return setError(`Complete line ${index + 1}: description, quantity and price.`);
+      if (!line.description.trim() || !(Number(line.quantity) >= 1) || !(Number(line.unitPrice) >= 0)) return setError(`Complete line ${index + 1}: description, quantity, and price.`);
     }
 
-    if (subtotal <= 0) return setError('The invoice total must be greater than zero.');
+    if (subtotal <= 0) return setError('The invoice subtotal must be greater than zero.');
+    if (cents(discount) < 0 || cents(tax) < 0) return setError('Discount and tax cannot be negative.');
     if (cents(discount) > subtotal) return setError('Discount cannot exceed the subtotal.');
+    if (total <= 0) return setError('The invoice total must be greater than zero.');
 
     setBusy(true);
 
@@ -98,7 +101,7 @@ export function InvoiceModal({ patient: presetPatient, onClose, onSaved }) {
         {patient && (
           <div style={{ marginTop: 14 }}>
             <h4 style={{ margin: '0 0 8px' }}>Unbilled charges for this patient</h4>
-            {!billable ? <Spinner /> : suggestions.length === 0 ? (
+            {billableError ? <ErrorBanner error={billableError} /> : !billable ? <Spinner /> : suggestions.length === 0 ? (
               <p className="hms-muted">Nothing is waiting to be billed. Add manual lines below.</p>
             ) : (
               <div className="hms-table-wrap" style={{ maxHeight: 180, overflowY: 'auto' }}>

@@ -76,7 +76,11 @@ router.post('/', need('critical:mark'), preventReadOnlyWrites, async (req, res) 
 
     const fresh = queued ? await service.flagById(flag.id) : flag;
 
-    res.status(201).json({ success: true, message: 'Patient marked critical.', data: fresh });
+    res.status(201).json({
+        success: true,
+        message: flag.severity === 'CRITICAL' ? 'Patient marked critical.' : 'Patient flagged with a warning alert.',
+        data: fresh
+    });
 });
 
 router.patch('/:id', need('critical:mark'), preventReadOnlyWrites, async (req, res) => {

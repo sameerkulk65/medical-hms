@@ -19,7 +19,20 @@ const Insurance = lazy(() => import('./pages/Insurance'));
 const AuditLog = lazy(() => import('./pages/AuditLog'));
 const Sessions = lazy(() => import('./pages/Sessions'));
 
-const AUTH_ROUTES = ['login', 'register', 'forgot-password', 'reset-password'];
+const AUTH_ROUTES = ['login', 'register', 'forgot-password'];
+
+function NotFound({ navigate }) {
+  return (
+    <>
+      <PageHeader title="Page not found" />
+      <EmptyState
+        title="This page does not exist"
+        hint="Check the address or return to the dashboard."
+        action={<button type="button" className="hms-btn primary" onClick={() => navigate('dashboard')}>Back to dashboard</button>}
+      />
+    </>
+  );
+}
 
 function Forbidden({ navigate }) {
   return (
@@ -35,31 +48,45 @@ function Forbidden({ navigate }) {
 }
 
 function Shell() {
-  const { user, restoring, can } = useAuth();
+  const { user, restoring, can, logout } = useAuth();
   const { segments, navigate } = useHashRoute();
   const [notice, setNotice] = useState('');
 
   const route = segments[0] || 'dashboard';
 
-  // A signed-in user landing on the bare URL, or on a sign-in page, goes to the dashboard.
+  // A signed-in user landing on the bare URL, or on sign-in/register/forgot pages, goes to the dashboard.
+  // Never redirect away from reset-password so emailed reset links always open the reset form even when
+  // the browser already has a signed-in session.
   useEffect(() => {
-    if (user && (!segments[0] || AUTH_ROUTES.includes(segments[0]))) navigate('dashboard');
-  }, [user, segments, navigate]);
+    if (user) {
+      if (notice) Promise.resolve().then(() => setNotice(''));
+      if (!segments[0] || AUTH_ROUTES.includes(segments[0])) navigate('dashboard');
+      return;
+    }
+    if (!restoring && segments[0] && !['login', 'register', 'forgot-password', 'reset-password'].includes(segments[0])) {
+      navigate('login');
+    }
+  }, [user, restoring, segments, navigate, notice]);
 
-  if (restoring) {
+  if (restoring && route !== 'reset-password') {
     return <div className="hms-loading" style={{ justifyContent: 'center', minHeight: '100vh' }}><span className="hms-spinner" aria-hidden="true" />Loading Medicare HMS…</div>;
   }
 
-  if (!user) {
-    const backToLogin = message => { setNotice(message); navigate('login'); };
+  const backToLogin = message => { setNotice(message); navigate('login'); };
 
+  if (route === 'reset-password') {
+    const token = getHashParams().get('token') || '';
+    const finishReset = async message => {
+      if (user) await logout();
+      backToLogin(message);
+    };
+
+    return <ResetPasswordPage key={token} token={token} navigate={navigate} onReset={finishReset} />;
+  }
+
+  if (!user) {
     if (route === 'register') return <RegisterPage navigate={navigate} onRegistered={backToLogin} />;
     if (route === 'forgot-password') return <ForgotPasswordPage navigate={navigate} />;
-    if (route === 'reset-password') {
-      const token = getHashParams().get('token') || '';
-
-      return <ResetPasswordPage key={token} token={token} navigate={navigate} onReset={backToLogin} />;
-    }
 
     return <LoginPage notice={notice} navigate={navigate} />;
   }
@@ -74,7 +101,7 @@ function Shell() {
   let page;
 
   if (!item) {
-    page = <Forbidden navigate={navigate} />;
+    page = <NotFound navigate={navigate} />;
   } else if (!allowed) {
     page = <Forbidden navigate={navigate} />;
   } else if (route === 'dashboard') {

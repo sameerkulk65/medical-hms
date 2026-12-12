@@ -67,7 +67,7 @@ function getMailConfig() {
         user: process.env.SMTP_USER || '',
         pass: process.env.SMTP_PASS || '',
         from: (process.env.MAIL_FROM || '').trim(),
-        publicUrl: (process.env.APP_PUBLIC_URL || '').trim().replace(/\/+$/, '')
+        publicUrl: (process.env.APP_PUBLIC_URL || '').trim().replace(/[#/\s]+$/, '')
     };
 }
 

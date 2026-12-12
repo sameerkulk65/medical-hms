@@ -22,7 +22,7 @@ function AssignShiftModal({ date, wards, nurses, initial, onClose, onSaved }) {
   const [form, setForm] = useState({
     employeeId: nurses[0]?.id || '',
     shiftType: initial?.shiftType || 'MORNING',
-    wardId: initial?.wardId || wards[0]?.id || '',
+    wardId: initial?.wardId !== undefined ? initial.wardId : (wards[0]?.id || ''),
     note: ''
   });
   const [busy, setBusy] = useState(false);
@@ -127,6 +127,11 @@ function GenerateRosterModal({ defaultDate, wards, onClose, onDone }) {
       return setError('End date must be on or after the start date.');
     }
 
+    const nursesCount = Number(form.nursesPerShift);
+    if (!Number.isInteger(nursesCount) || nursesCount < 1 || nursesCount > 30) {
+      return setError('Nurses per shift must be a whole number between 1 and 30.');
+    }
+
     setBusy(true);
 
     try {
@@ -142,11 +147,11 @@ function GenerateRosterModal({ defaultDate, wards, onClose, onDone }) {
       const created = res.data?.created ?? 0;
 
       if (created === 0) {
-        toast.error('No new shifts created. Ensure nurses have shift preferences and ward assignments.');
-      } else {
-        toast.success(res.message);
+        setError('No new shifts were created. Check that active nurses have shift preferences, ward assignments, and no overlapping shifts or leave.');
+        return;
       }
 
+      toast.success(res.message);
       onDone();
     } catch (err) {
       setError(describeError(err));

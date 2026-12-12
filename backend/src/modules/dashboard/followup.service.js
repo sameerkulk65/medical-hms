@@ -27,23 +27,21 @@ function hasFollowUpPermission(user) {
     if (['SUPER_ADMIN', 'HOSPITAL_ADMIN'].includes(user.role)) return true;
 
     return user.permissions.some(item =>
-        ['patients:read', 'appointments:read', 'doctors:read', 'prescriptions:read', 'discharge:read', 'staff:read'].includes(item.key)
+        ['patients:read', 'appointments:read', 'prescriptions:read', 'discharge:read'].includes(item.key)
     );
 }
 
 function resolveDoctorScopeFilter(user, requestedDoctorId) {
-    const canSeeAllDoctors = ['SUPER_ADMIN', 'HOSPITAL_ADMIN'].includes(user.role) ||
-        user.permissions.some(item =>
-            (['patients:read', 'appointments:read', 'staff:read'].includes(item.key) && item.scope === 'ALL')
-        );
+    const canSeeAllPatients = ['SUPER_ADMIN', 'HOSPITAL_ADMIN'].includes(user.role) ||
+        user.permissions.some(item => item.key === 'patients:read' && item.scope === 'ALL');
 
-    if (canSeeAllDoctors) return requestedDoctorId || null;
+    if (canSeeAllPatients) return requestedDoctorId || null;
 
-    if (user.role === 'DOCTOR' && user.employeeId) {
-        return user.employeeId;
+    if (user.role === 'DOCTOR') {
+        return user.employeeId || '00000000-0000-0000-0000-000000000000';
     }
 
-    return requestedDoctorId || null;
+    return '00000000-0000-0000-0000-000000000000';
 }
 
 const BUCKET_ORDER = { OVERDUE: 0, TODAY: 1, UPCOMING: 2, COMPLETED: 3 };
@@ -187,7 +185,7 @@ async function getPatientFollowUps(user, { days = 14, doctorId = null } = {}) {
             id: `rx-${rx.id}`,
             recordId: rx.id,
             source: 'PRESCRIPTION',
-            sourceLabel: 'Prescription Rx',
+            sourceLabel: 'Prescription',
             reference: rx.prescriptionNumber,
             followUpDate: dateStr,
             scheduledAt: null,

@@ -298,6 +298,10 @@ async function createOrder(user, scope, { patientId, priority, testIds, appointm
 
 async function collectSample(id, { sampleType }, user) {
     return prisma.$transaction(async tx => {
+        if (typeof tx.$executeRawUnsafe === 'function') {
+            await tx.$executeRawUnsafe('UPDATE "lab_orders" SET "id" = "id" WHERE "id" = ?', id);
+        }
+
         const order = await tx.labOrder.findUnique({ where: { id }, include: { items: { include: { test: true } } } });
 
         if (!order) throw new HttpError(404, 'Lab order not found.');
@@ -376,6 +380,26 @@ async function enterResult(itemId, { value, unit, referenceRange, flag, remarks 
 }
 
 async function verifyResult(itemId, user) {
+    if (typeof prisma.$transaction === 'function') {
+        return prisma.$transaction(async tx => {
+            if (typeof tx.$executeRawUnsafe === 'function') {
+                await tx.$executeRawUnsafe('UPDATE "lab_results" SET "orderItemId" = "orderItemId" WHERE "orderItemId" = ?', itemId);
+            }
+
+            const result = await tx.labResult.findUnique({ where: { orderItemId: itemId } });
+
+            if (!result) throw new HttpError(404, 'There is no result to verify for this test.');
+            if (result.verifiedAt) throw new HttpError(409, 'This result is already verified.');
+
+            await tx.labResult.update({
+                where: { orderItemId: itemId },
+                data: { verifiedById: user.id, verifiedAt: new Date() }
+            });
+
+            return tx.labOrderItem.findUnique({ where: { id: itemId }, select: { orderId: true } });
+        }, TX_OPTIONS);
+    }
+
     const result = await prisma.labResult.findUnique({ where: { orderItemId: itemId } });
 
     if (!result) throw new HttpError(404, 'There is no result to verify for this test.');

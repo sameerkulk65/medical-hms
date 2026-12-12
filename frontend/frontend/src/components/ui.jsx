@@ -80,9 +80,14 @@ let openModalCount = 0;
 
 export function Modal({ title, onClose, children, size, overlayClass }) {
   const ref = useRef(null);
+  const onCloseRef = useRef(onClose);
 
   useEffect(() => {
-    const onKey = event => event.key === 'Escape' && onClose();
+    onCloseRef.current = onClose;
+  });
+
+  useEffect(() => {
+    const onKey = event => event.key === 'Escape' && onCloseRef.current();
 
     openModalCount += 1;
     document.body.style.overflow = 'hidden';
@@ -94,7 +99,7 @@ export function Modal({ title, onClose, children, size, overlayClass }) {
       openModalCount = Math.max(0, openModalCount - 1);
       if (openModalCount === 0) document.body.style.overflow = '';
     };
-  }, [onClose]);
+  }, []);
 
   return (
     <div className={`hms-overlay ${overlayClass || ''}`} onMouseDown={event => event.target === event.currentTarget && onClose()}>

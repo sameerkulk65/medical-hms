@@ -1865,6 +1865,7 @@ body {
     flex-direction: column;
     flex: 1 1 auto;
     overflow-y: auto;
+    overflow-x: hidden;
 }
 
 @media (max-width: 550px) {
@@ -2300,6 +2301,7 @@ body {
   top: 0;
   height: 100vh;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 22px 16px;
 }
 

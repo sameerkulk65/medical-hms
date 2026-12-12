@@ -62,8 +62,34 @@ async function listDepartments(req, res) {
     });
 }
 
+// Add a department
+async function createDepartment(req, res) {
+    const name = String(req.body?.name || '').trim();
+
+    if (name.length < 2 || name.length > 80) {
+        throw new HttpError(400, 'Department name must be 2 to 80 characters.');
+    }
+
+    const department = await staffService.createDepartment(name);
+
+    await recordAudit({
+        req,
+        action: 'DEPARTMENT_CREATE',
+        entityType: 'Department',
+        entityId: department.id,
+        summary: `Added department ${department.name}`
+    });
+
+    return res.status(201).json({
+        success: true,
+        message: 'Department added.',
+        data: department
+    });
+}
+
 module.exports = {
     createStaff,
     listStaff,
-    listDepartments
+    listDepartments,
+    createDepartment
 };

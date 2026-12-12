@@ -1061,7 +1061,7 @@ body {
     left: 50%;
     transform: translateX(-50%) translateY(4px);
     width: max-content;
-    max-width: 220px;
+    max-width: 175px;
     padding: 7px 10px;
     border-radius: 8px;
     background: #0f2231;
@@ -1097,6 +1097,18 @@ body {
     opacity: 1;
     visibility: visible;
     transform: translateX(-50%) translateY(0);
+}
+.bedmap-beds .bed-tile:first-child .bed-hover-tip {
+    left: 0;
+    transform: translateX(0) translateY(4px);
+}
+.bedmap-beds .bed-tile:first-child:hover .bed-hover-tip,
+.bedmap-beds .bed-tile:first-child:focus-visible .bed-hover-tip {
+    transform: translateX(0) translateY(0);
+}
+.bedmap-beds .bed-tile:first-child .bed-hover-tip::after {
+    left: 26px;
+    transform: none;
 }
 .bed-chip { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
 
@@ -1142,7 +1154,7 @@ body {
     grid-auto-flow: row;
     overflow-x: visible;
     gap: 14px;
-    padding: 0;
+    padding: 12px 4px 4px;
 }
 .bedmap-ward {
     background: var(--surface-2);
@@ -2322,6 +2334,76 @@ body {
   .doctor-notif-cta {
     grid-column: 1 / -1;
     justify-content: flex-end;
+  }
+}
+
+.hms-rx-row {
+  grid-template-columns: 2fr 1fr 1fr 90px 90px auto;
+}
+
+@media (max-width: 850px) {
+  .hms-rx-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 520px) {
+  .hms-rx-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media print {
+  html, body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  .dashboard,
+  .topbar,
+  .sidebar {
+    display: none !important;
+  }
+  .hms-overlay {
+    position: static !important;
+    inset: auto !important;
+    background: #fff !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+  .hms-modal {
+    box-shadow: none !important;
+    border: 0 !important;
+    max-width: none !important;
+    max-height: none !important;
+    width: 100% !important;
+    overflow: visible !important;
+  }
+  .hms-modal-head {
+    display: none !important;
+  }
+  .hms-modal-body {
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+  .print-area.a4-sheet {
+    min-height: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .print-area-body {
+    overflow: visible !important;
+  }
+  .print-area table {
+    page-break-inside: auto;
+  }
+  .print-area thead {
+    display: table-header-group;
+  }
+  .print-area tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }
 

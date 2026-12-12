@@ -2,6 +2,8 @@ const prisma = require('../../config/database');
 const { HttpError } = require('../../utils/http-error');
 const { newNumber } = require('../../utils/numbers');
 const { patientScopeFilter } = require('../../utils/scope');
+const { lockRow } = require('../../utils/locks');
+const { dayRangeInTimeZone } = require('../../utils/time');
 
 const TX_OPTIONS = { timeout: 20000, maxWait: 10000 };
 const NEAR_EXPIRY_DAYS = 60;
@@ -120,10 +122,26 @@ async function listMedicines({ search, status, categoryId, includeInactive, page
 }
 
 async function stockSummary() {
-    const rows = await prisma.medicine.findMany({
-        where: { isActive: true },
-        include: { batches: true }
-    });
+    const { start, end } = dayRangeInTimeZone();
+    const [rows, salesToday, itemsSoldToday] = await Promise.all([
+        prisma.medicine.findMany({
+            where: { isActive: true },
+            include: { batches: true }
+        }),
+        prisma.pharmacySale?.aggregate
+            ? prisma.pharmacySale.aggregate({
+                where: { createdAt: { gte: start, lt: end } },
+                _sum: { total: true },
+                _count: { _all: true }
+            })
+            : Promise.resolve({ _sum: { total: 0 }, _count: { _all: 0 } }),
+        prisma.pharmacySaleItem?.aggregate
+            ? prisma.pharmacySaleItem.aggregate({
+                where: { sale: { createdAt: { gte: start, lt: end } } },
+                _sum: { quantity: true }
+            })
+            : Promise.resolve({ _sum: { quantity: 0 } })
+    ]);
 
     const items = rows.map(summariseMedicine);
 
@@ -133,7 +151,10 @@ async function stockSummary() {
         outOfStock: items.filter(item => item.stockStatus === 'OUT').length,
         nearExpiryMedicines: items.filter(item => item.nearExpiryQuantity > 0).length,
         expiredUnits: items.reduce((sum, item) => sum + item.expiredQuantity, 0),
-        nearExpiryUnits: items.reduce((sum, item) => sum + item.nearExpiryQuantity, 0)
+        nearExpiryUnits: items.reduce((sum, item) => sum + item.nearExpiryQuantity, 0),
+        salesTodayCount: Number(salesToday?._count?._all || 0),
+        unitsSoldToday: Number(itemsSoldToday?._sum?.quantity || 0),
+        revenueToday: Number(salesToday?._sum?.total || 0)
     };
 }
 
@@ -406,8 +427,18 @@ async function createPrescription(user, scope, { patientId, diagnosis, notes, fo
     });
 }
 
-async function cancelPrescription(id) {
-    const rx = await prisma.prescription.findUnique({ where: { id }, include: { items: { include: { saleItems: true } } } });
+async function cancelPrescription(id, user = null, scope = 'ALL') {
+    const where = { id };
+
+    if (scope === 'OWN') {
+        where.doctorId = user?.employeeId || '00000000-0000-0000-0000-000000000000';
+    } else if (scope === 'ASSIGNED' && user) {
+        where.patient = patientScopeFilter(user, 'ASSIGNED');
+    } else if (scope !== 'ALL') {
+        throw new HttpError(403, 'You cannot cancel this prescription.');
+    }
+
+    const rx = await prisma.prescription.findFirst({ where, include: { items: { include: { saleItems: true } } } });
 
     if (!rx) throw new HttpError(404, 'Prescription not found.');
     if (rx.status !== 'ISSUED') {
@@ -421,6 +452,10 @@ async function cancelPrescription(id) {
 // dispensed) unless allowPartial is set.
 async function dispensePrescription(id, { allowPartial }, user) {
     return prisma.$transaction(async tx => {
+        if (typeof tx.$executeRawUnsafe === 'function') {
+            await lockRow(tx, 'prescriptions', id);
+        }
+
         const rx = await tx.prescription.findUnique({
             where: { id },
             include: { items: { include: { medicine: true, saleItems: true } } }
@@ -429,13 +464,14 @@ async function dispensePrescription(id, { allowPartial }, user) {
         if (!rx) throw new HttpError(404, 'Prescription not found.');
 
         if (!['ISSUED', 'PARTIALLY_DISPENSED'].includes(rx.status)) {
-            throw new HttpError(409, `This prescription is ${rx.status.toLowerCase().replace('_', ' ')} and cannot be dispensed.`);
+            throw new HttpError(409, `This prescription is ${rx.status.toLowerCase().replace(/_/g, ' ')} and cannot be dispensed.`);
         }
 
         const start = today();
         const saleItems = [];
         const shortages = [];
         const movements = [];
+        const batchBalances = new Map();
         let totalCents = 0;
 
         for (const item of rx.items) {
@@ -452,7 +488,11 @@ async function dispensePrescription(id, { allowPartial }, user) {
             for (const batch of batches) {
                 if (needed === 0) break;
 
-                const take = Math.min(batch.quantity, needed);
+                const available = batchBalances.has(batch.id) ? batchBalances.get(batch.id) : batch.quantity;
+                const take = Math.min(available, needed);
+
+                if (take <= 0) continue;
+
                 const changed = await tx.medicineBatch.updateMany({
                     where: { id: batch.id, quantity: { gte: take } },
                     data: { quantity: { decrement: take } }
@@ -460,6 +500,8 @@ async function dispensePrescription(id, { allowPartial }, user) {
 
                 if (changed.count === 0) continue; // someone else took it; try the next batch
 
+                const balanceAfter = available - take;
+                batchBalances.set(batch.id, balanceAfter);
                 needed -= take;
                 saleItems.push({
                     batchId: batch.id,
@@ -467,7 +509,7 @@ async function dispensePrescription(id, { allowPartial }, user) {
                     quantity: take,
                     unitPrice: item.medicine.sellingPrice
                 });
-                movements.push({ batchId: batch.id, quantity: take });
+                movements.push({ batchId: batch.id, quantity: take, balanceAfter });
                 totalCents += Math.round(Number(item.medicine.sellingPrice) * 100) * take;
             }
 
@@ -495,15 +537,13 @@ async function dispensePrescription(id, { allowPartial }, user) {
         });
 
         for (const move of movements) {
-            const batch = await tx.medicineBatch.findUnique({ where: { id: move.batchId } });
-
             await tx.stockMovement.create({
                 data: {
                     itemType: 'MEDICINE_BATCH',
                     medicineBatchId: move.batchId,
                     type: 'DISPENSE_OUT',
                     quantityChange: -move.quantity,
-                    balanceAfter: batch.quantity,
+                    balanceAfter: move.balanceAfter,
                     referenceType: 'PharmacySale',
                     referenceId: sale.id,
                     createdById: user.id

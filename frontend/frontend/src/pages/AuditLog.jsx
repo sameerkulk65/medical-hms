@@ -47,7 +47,7 @@ function DetailModal({ id, onClose }) {
             <div><dt>Actor</dt><dd>{item.actorName || 'System / not signed in'}{item.actorRole ? ` · ${titleCase(item.actorRole)}` : ''}</dd></div>
             <div><dt>Entity</dt><dd>{item.entityType}{item.entityId ? ` · ${item.entityId}` : ''}</dd></div>
             <div><dt>IP address</dt><dd>{item.ipAddress || '—'}</dd></div>
-            <div><dt>Entry id</dt><dd>{item.id}</dd></div>
+            <div><dt>Entry ID</dt><dd>{item.id}</dd></div>
           </dl>
 
           {item.summary && <p style={{ margin: '14px 0 0' }}>{item.summary}</p>}
@@ -60,7 +60,7 @@ function DetailModal({ id, onClose }) {
               </div>
             ) : null
           ))}
-          <p className="hms-muted" style={{ marginTop: 12 }}>Values stored under keys that look like passwords, hashes or tokens are hidden.</p>
+          <p className="hms-muted" style={{ marginTop: 12 }}>Values stored under keys that look like passwords, hashes, or tokens are hidden.</p>
         </>
       )}
       <div className="hms-modal-actions"><button type="button" className="hms-btn ghost" onClick={onClose}>Close</button></div>
@@ -80,14 +80,14 @@ export default function AuditLog() {
   const [exporting, setExporting] = useState(false);
   const q = useDebounced(search);
 
+  const badRange = Boolean(from && to && from > to);
   const facets = useAsync(() => api('/audit/filters').then(res => res.data), []);
   const params = { q, from, to, action, entityType };
   const list = useAsync(
-    () => api('/audit', { params: { ...params, page, limit: LIMIT } }),
-    [q, from, to, action, entityType, page]
+    () => (badRange ? Promise.resolve({ data: [], pagination: null }) : api('/audit', { params: { ...params, page, limit: LIMIT } })),
+    [q, from, to, action, entityType, page, badRange]
   );
   const rows = list.data?.data || [];
-  const badRange = Boolean(from && to && from > to);
 
   // Any filter change goes back to the first page.
   const filter = setter => value => { setter(value); setPage(1); };

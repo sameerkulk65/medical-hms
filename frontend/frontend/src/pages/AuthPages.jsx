@@ -166,7 +166,7 @@ function ServerNotice({ options }) {
 
   return (
     <div className="error" role="alert">
-      Cannot reach the Medicare server ({API_BASE}). {options.message}
+      Cannot reach the hospital server right now. {options.message}
     </div>
   );
 }
@@ -421,7 +421,7 @@ export function ForgotPasswordPage({ navigate }) {
 
   return (
     <div className="login-page">
-      <BrandPanel heading="Locked out? We'll help." text="We email a one-time link to choose a new password. We never email passwords." />
+      <BrandPanel heading="Locked out? We'll help." text="We email a one-time link so you can choose a new password. We never email passwords." />
 
       <div className="login-section">
         <form className="login-form" onSubmit={submit} noValidate>
@@ -444,10 +444,7 @@ export function ForgotPasswordPage({ navigate }) {
               <div className="auth-info" role="status">
                 <strong>Email delivery is not configured yet.</strong>
                 <p style={{ margin: '8px 0 0', lineHeight: 1.5 }}>
-                  For <strong>staff accounts</strong>, ask a Hospital Administrator to open <strong>Staff → Account → Reset password</strong> to generate a temporary password.
-                </p>
-                <p style={{ margin: '8px 0 0', fontSize: 12.5, opacity: 0.9 }}>
-                  Administrators can enable email reset links by setting <code>SMTP_HOST</code>, <code>MAIL_FROM</code>, and <code>APP_PUBLIC_URL</code> in <code>backend/.env</code>.
+                  Please contact a Hospital Administrator to reset your password or enable email password recovery.
                 </p>
               </div>
               <button type="button" onClick={() => navigate('login')}>Back to sign in</button>
@@ -548,7 +545,7 @@ export function ResetPasswordPage({ token, navigate, onReset }) {
           <div className="form-heading">
             <span>ACCOUNT RECOVERY</span>
             <h2>Set a new password</h2>
-            <p>{state === 'ready' ? 'Choose a new password for your account.' : 'We are checking your reset link.'}</p>
+            <p>{state === 'ready' ? 'Choose a new password for your account.' : state === 'invalid' ? 'Unable to verify this reset link.' : 'We are checking your reset link.'}</p>
           </div>
 
           {state === 'checking' && <div className="auth-info" role="status"><span className="button-spinner" style={{ borderColor: 'rgba(29,79,133,0.3)', borderTopColor: '#1d4f85' }} aria-hidden="true" />Checking your link...</div>}

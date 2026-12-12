@@ -96,8 +96,13 @@ function canAccessAppointment(user, scope, appointment) {
     return false;
 }
 
+function scopeOf(user, key) {
+    return user?.permissions?.find(item => item.key === key)?.scope || null;
+}
+
 module.exports = {
     MATCH_NOTHING,
+    scopeOf,
     currentWardAssignmentWhere,
     nurseAdmissionWhere,
     patientScopeFilter,

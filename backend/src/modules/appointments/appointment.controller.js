@@ -2,7 +2,7 @@
 
 const { HttpError } = require('../../utils/http-error');
 const { recordAudit } = require('../../utils/audit');
-const { canAccessAppointment } = require('../../utils/scope');
+const { canAccessAppointment, scopeOf, patientScopeFilter } = require('../../utils/scope');
 
 const {
     createAppointmentSchema,
@@ -91,7 +91,15 @@ exports.getAppointmentById = async (req, res) => {
 };
 
 exports.getPrescriptionSheet = async (req, res) => {
-    await loadAccessible(req);
+    const ref = await loadAccessible(req);
+    const rxScope = scopeOf(req.user, 'prescriptions:read');
+    const patientScope = scopeOf(req.user, 'patients:read');
+
+    if (rxScope === 'ASSIGNED' || patientScope === 'ASSIGNED') {
+        const scopedFilter = patientScopeFilter(req.user, 'ASSIGNED');
+        const allowed = await appointmentService.patientMatchesFilter(ref.patientId, scopedFilter);
+        if (!allowed) throw forbidden();
+    }
 
     const data = await appointmentService.getAppointmentPrescriptionSheet(req.params.id);
 

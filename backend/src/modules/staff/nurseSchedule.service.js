@@ -41,6 +41,19 @@ function overlaps(a, b) {
     return a.start < b.end && b.start < a.end;
 }
 
+// LeaveRecord dates are stored at UTC midnight representing inclusive calendar days.
+function leaveOverlapsWindow(leave, window) {
+    const leaveStart = new Date(leave.startDate);
+    const leaveEndExclusive = new Date(new Date(leave.endDate).getTime() + 86400000);
+    return leaveStart < window.end && window.start < leaveEndExclusive;
+}
+
+function addDays(dateText, days) {
+    const dt = new Date(`${dateText}T00:00:00.000Z`);
+    dt.setUTCDate(dt.getUTCDate() + days);
+    return dt.toISOString().slice(0, 10);
+}
+
 function eachDate(from, to) {
     const dates = [];
     const current = new Date(`${from}T00:00:00.000Z`);
@@ -132,11 +145,12 @@ async function generateSchedule({
         }
     });
 
+    const prevDate = addDays(from, -1);
     const existing = await prisma.shiftAssignment.findMany({
         where: {
             status: { not: 'CANCELLED' },
             date: {
-                gte: new Date(`${from}T00:00:00.000Z`),
+                gte: new Date(`${prevDate}T00:00:00.000Z`),
                 lte: new Date(`${to}T23:59:59.999Z`)
             },
             employee: { type: 'NURSE' }
@@ -179,8 +193,7 @@ async function generateSchedule({
 
                     const onLeave = leaves.some(leave =>
                         leave.employeeId === nurse.id &&
-                        leave.startDate <= window.end &&
-                        leave.endDate >= window.start
+                        leaveOverlapsWindow(leave, window)
                     );
                     if (onLeave) return false;
 
@@ -230,34 +243,38 @@ async function generateSchedule({
 
                 const selected = candidates.slice(0, needed);
 
-                for (const nurse of selected) {
+                if (selected.length > 0) {
                     const dayDate = new Date(`${date}T00:00:00.000Z`);
-                    const assignment = await prisma.shiftAssignment.upsert({
-                        where: {
-                            employeeId_date_shiftType: {
+                    const saved = await prisma.$transaction(
+                        selected.map(nurse => prisma.shiftAssignment.upsert({
+                            where: {
+                                employeeId_date_shiftType: {
+                                    employeeId: nurse.id,
+                                    date: dayDate,
+                                    shiftType
+                                }
+                            },
+                            create: {
                                 employeeId: nurse.id,
                                 date: dayDate,
-                                shiftType
+                                shiftType,
+                                wardId: targetWard.id,
+                                status: 'SCHEDULED',
+                                createdById
+                            },
+                            update: {
+                                wardId: targetWard.id,
+                                status: 'SCHEDULED',
+                                createdById
                             }
-                        },
-                        create: {
-                            employeeId: nurse.id,
-                            date: dayDate,
-                            shiftType,
-                            wardId: targetWard.id,
-                            status: 'SCHEDULED',
-                            createdById
-                        },
-                        update: {
-                            wardId: targetWard.id,
-                            status: 'SCHEDULED',
-                            createdById
-                        }
-                    });
+                        }))
+                    );
 
-                    assignments.push(assignment);
-                    created.push(assignment);
-                    workload.set(nurse.id, (workload.get(nurse.id) || 0) + 1);
+                    for (const assignment of saved) {
+                        assignments.push(assignment);
+                        created.push(assignment);
+                        workload.set(assignment.employeeId, (workload.get(assignment.employeeId) || 0) + 1);
+                    }
                 }
             }
         }
@@ -430,13 +447,45 @@ async function assignShift({ employeeId, date, shiftType, wardId, note, createdB
     }
 
     const dayDate = new Date(`${date}T00:00:00.000Z`);
+    const targetWindow = shiftWindow(date, shiftType);
+
+    if (typeof prisma.leaveRecord?.findMany === 'function') {
+        const leaves = await prisma.leaveRecord.findMany({
+            where: {
+                employeeId,
+                status: 'APPROVED',
+                startDate: { lte: targetWindow.end },
+                endDate: { gte: dayDate }
+            }
+        });
+
+        if (leaves.some(leave => leaveOverlapsWindow(leave, targetWindow))) {
+            throw new HttpError(409, 'This nurse has approved leave during that shift.');
+        }
+    }
+
+    const nearby = await prisma.shiftAssignment.findMany({
+        where: {
+            employeeId,
+            status: { not: 'CANCELLED' },
+            date: {
+                gte: new Date(`${addDays(date, -1)}T00:00:00.000Z`),
+                lte: new Date(`${addDays(date, 1)}T23:59:59.999Z`)
+            }
+        }
+    });
+
+    if (nearby.some(item => item.date.toISOString().slice(0, 10) === date && item.shiftType === shiftType)) {
+        throw new HttpError(409, 'This nurse is already scheduled for that shift on this date.');
+    }
+
+    if (nearby.some(item => overlaps(targetWindow, shiftWindow(item.date.toISOString().slice(0, 10), item.shiftType)))) {
+        throw new HttpError(409, 'This shift overlaps with another shift already assigned to this nurse.');
+    }
+
     const existing = await prisma.shiftAssignment.findUnique({
         where: { employeeId_date_shiftType: { employeeId, date: dayDate, shiftType } }
     });
-
-    if (existing && existing.status !== 'CANCELLED') {
-        throw new HttpError(409, 'This nurse is already scheduled for that shift on this date.');
-    }
 
     const data = {
         wardId: wardId || null,
@@ -473,6 +522,14 @@ async function updateShift(id, { status, wardId, note }) {
 
     if (!existing || existing.employee?.type !== 'NURSE') {
         throw new HttpError(404, 'Nurse duty shift not found.');
+    }
+
+    if (wardId) {
+        const ward = await prisma.ward.findUnique({ where: { id: wardId }, select: { id: true, isActive: true } });
+
+        if (!ward || !ward.isActive) {
+            throw new HttpError(404, 'Ward not found or not in use.');
+        }
     }
 
     const data = {};

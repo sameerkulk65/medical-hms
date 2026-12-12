@@ -167,7 +167,7 @@ router.post('/prescriptions', requirePermission('prescriptions:write'), preventR
 });
 
 router.post('/prescriptions/:id/cancel', requirePermission('prescriptions:write'), preventReadOnlyWrites, async (req, res) => {
-    const rx = await service.cancelPrescription(req.params.id);
+    const rx = await service.cancelPrescription(req.params.id, req.user, req.permissionScope);
 
     audit(req, 'PRESCRIPTION_CANCEL', 'Prescription', rx.id, 'Prescription cancelled');
     res.json({ success: true, message: 'Prescription cancelled.', data: rx });

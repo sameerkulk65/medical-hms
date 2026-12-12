@@ -169,11 +169,13 @@ export default function Dashboard({ navigate }) {
 
       {/* Dashboard statistics */}
       <div className="dash-kpis">
-        <StatCard
-          label="Patients on Record"
-          value={stats.totalPatients ?? 0}
-          loading={overview.loading && !overview.data}
-        />
+        {can('patients:read') && (
+          <StatCard
+            label="Patients on Record"
+            value={stats.totalPatients ?? 0}
+            loading={overview.loading && !overview.data}
+          />
+        )}
 
         {admissions.data && (
           <StatCard
@@ -311,7 +313,7 @@ export default function Dashboard({ navigate }) {
               <button
                 type="button"
                 className="hms-btn small ghost"
-                onClick={() => navigate('patients/appointments')}
+                onClick={() => navigate(can('patients:read') ? 'patients/appointments' : 'appointments')}
               >
                 View All
               </button>

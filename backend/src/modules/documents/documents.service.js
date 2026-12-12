@@ -432,13 +432,17 @@ function findGrant(user, category, action) {
 
     if (!rules) return null;
 
+    let fallback = null;
+
     for (const key of rules[action]) {
         const held = user.permissions.find(item => item.key === key);
 
-        if (held) return held;
+        if (!held) continue;
+        if (held.scope === 'ALL') return held;
+        if (!fallback) fallback = held;
     }
 
-    return null;
+    return fallback;
 }
 
 // Scope check for one patient. Memoised per request by the caller.

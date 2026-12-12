@@ -93,7 +93,24 @@ function present(admission) {
 
 // ---- Wards and beds -----------------------------------------------------------------
 
-async function listWards() {
+async function listWards(user = null) {
+    const readScope = !user || ['SUPER_ADMIN', 'HOSPITAL_ADMIN'].includes(user.role)
+        ? 'ALL'
+        : user.permissions?.find(item => item.key === 'admissions:read')?.scope ||
+          user.permissions?.find(item => item.key === 'patients:read')?.scope ||
+          null;
+
+    let allowedAdmissionIds = null;
+
+    if (readScope === 'ASSIGNED') {
+        const permitted = await prisma.admission.findMany({
+            where: { status: { in: OPEN_STATUSES }, ...scopeWhere(user, 'ASSIGNED') },
+            select: { id: true }
+        });
+
+        allowedAdmissionIds = new Set(permitted.map(item => item.id));
+    }
+
     const wards = await prisma.ward.findMany({
         where: { isActive: true },
         orderBy: { name: 'asc' },
@@ -102,12 +119,12 @@ async function listWards() {
             beds: {
                 where: { isActive: true },
                 orderBy: [{ roomNumber: 'asc' }, { bedNumber: 'asc' }],
-                include: {
+                include: readScope ? {
                     allocations: {
                         where: { toAt: null },
                         include: { admission: { select: { id: true, admissionNumber: true, admittedAt: true, admittingDoctor: doctorBrief, patient: { select: { id: true, uhid: true, firstName: true, lastName: true, gender: true, dateOfBirth: true } } } } }
                     }
-                }
+                } : undefined
             }
         }
     });
@@ -119,14 +136,25 @@ async function listWards() {
         type: ward.type,
         floor: ward.floor,
         department: ward.department ? ward.department.name : null,
-        beds: ward.beds.map(bed => ({
-            id: bed.id,
-            bedNumber: bed.bedNumber,
-            roomNumber: bed.roomNumber,
-            status: bed.status,
-            dailyRate: bed.dailyRate,
-            occupant: bed.allocations[0] ? { admissionId: bed.allocations[0].admission.id, admissionNumber: bed.allocations[0].admission.admissionNumber, admittedAt: bed.allocations[0].admission.admittedAt, doctor: doctorName(bed.allocations[0].admission.admittingDoctor), patient: bed.allocations[0].admission.patient } : null
-        }))
+        beds: ward.beds.map(bed => {
+            const activeAlloc = bed.allocations?.[0] || null;
+            const showOccupant = Boolean(activeAlloc) && (readScope === 'ALL' || (allowedAdmissionIds && allowedAdmissionIds.has(activeAlloc.admission.id)));
+
+            return {
+                id: bed.id,
+                bedNumber: bed.bedNumber,
+                roomNumber: bed.roomNumber,
+                status: bed.status,
+                dailyRate: bed.dailyRate,
+                occupant: showOccupant ? {
+                    admissionId: activeAlloc.admission.id,
+                    admissionNumber: activeAlloc.admission.admissionNumber,
+                    admittedAt: activeAlloc.admission.admittedAt,
+                    doctor: doctorName(activeAlloc.admission.admittingDoctor),
+                    patient: activeAlloc.admission.patient
+                } : null
+            };
+        })
     }));
 }
 
@@ -182,7 +210,7 @@ async function setBedStatus(bedId, status, user, action = 'status') {
 
         const bed = await tx.bed.findUnique({ where: { id: bedId }, include: { allocations: { where: { toAt: null }, select: { id: true } } } });
 
-        if (!bed) throw new HttpError(404, 'Bed not found.');
+        if (!bed || !bed.isActive) throw new HttpError(404, 'Bed not found.');
         if (bed.allocations.length > 0) {
             throw new HttpError(409, 'This bed is occupied. Transfer or discharge the patient first.');
         }
@@ -355,6 +383,8 @@ async function createAdmission(user, scope, data, options = {}) {
 
 async function transferBed(id, user, { bedId, reason }) {
     await prisma.$transaction(async tx => {
+        await lockRow(tx, 'admissions', id);
+
         const admission = await tx.admission.findUnique({ where: { id } });
 
         if (!admission) throw new HttpError(404, 'Admission not found.');
@@ -388,12 +418,16 @@ async function transferBed(id, user, { bedId, reason }) {
 }
 
 async function setAdmissionStatus(id, status, user, scope) {
-    const admission = await prisma.admission.findFirst({ where: { id, ...scopeWhere(user, scope) } });
+    await prisma.$transaction(async tx => {
+        await lockRow(tx, 'admissions', id);
 
-    if (!admission) throw new HttpError(404, 'Admission not found.');
-    if (!OPEN_STATUSES.includes(admission.status)) throw new HttpError(409, 'A discharged or closed admission cannot change status.');
+        const admission = await tx.admission.findFirst({ where: { id, ...scopeWhere(user, scope) } });
 
-    await prisma.admission.update({ where: { id }, data: { status } });
+        if (!admission) throw new HttpError(404, 'Admission not found.');
+        if (!OPEN_STATUSES.includes(admission.status)) throw new HttpError(409, 'A discharged or closed admission cannot change status.');
+
+        await tx.admission.update({ where: { id }, data: { status } });
+    }, TX_OPTIONS);
 
     return getAdmission(id, user, 'ALL');
 }
@@ -412,9 +446,14 @@ async function discharge(id, user, scope, data) {
 
     if (!doctorId) throw new HttpError(400, 'Select the discharging doctor.');
 
-    const doctor = await prisma.doctorProfile.findUnique({ where: { employeeId: doctorId }, include: { employee: { select: { firstName: true, lastName: true } } } });
+    const doctor = await prisma.doctorProfile.findUnique({
+        where: { employeeId: doctorId },
+        include: { employee: { select: { firstName: true, lastName: true, status: true, archivedAt: true } } }
+    });
 
-    if (!doctor) throw new HttpError(400, 'The discharging doctor was not found.');
+    if (!doctor || doctor.employee?.archivedAt || (doctor.employee?.status && doctor.employee.status !== 'ACTIVE')) {
+        throw new HttpError(400, 'The discharging doctor was not found or is not active.');
+    }
 
     await prisma.$transaction(async tx => {
         await lockRow(tx, 'admissions', id);
@@ -460,6 +499,12 @@ async function discharge(id, user, scope, data) {
         }
 
         await tx.patientDoctorAssignment.updateMany({ where: { admissionId: id, toAt: null }, data: { toAt: dischargedAt } });
+        if (tx.patientCriticalFlag?.updateMany) {
+            await tx.patientCriticalFlag.updateMany({
+                where: { admissionId: id, resolvedAt: null },
+                data: { resolvedAt: dischargedAt, resolvedById: user.id, resolutionNote: 'Resolved automatically on discharge' }
+            });
+        }
         await tx.patient.update({ where: { id: admission.patientId }, data: { status: 'DISCHARGED' } });
     }, TX_OPTIONS);
 
@@ -540,7 +585,7 @@ async function getDischargeSummary(admissionId, user, scope) {
         hospital: settings || {
             name: 'Shri Krishna Hospital',
             legalName: 'KPME/BGK/2026/00123',
-            address: 'Near Bus Stand, Main Road, Jamakhandi, Dist. Bagalkot, Karnataka - 587301',
+            address: 'Near Bus Stand, Main Road, Jamkhandi, Dist. Bagalkot, Karnataka - 587301',
             phone: '+91 98765 43210',
             email: 'billing@shrikrishnahospital.in'
         },

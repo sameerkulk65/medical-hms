@@ -403,16 +403,18 @@ function ProfileModal({ member, onClose, onEditProfile, canEditProfile, onEditSc
         <>
           <h4 style={{ margin: '20px 0 8px' }}>Weekly availability</h4>
           {schedules.length === 0 ? <p className="hms-muted">No availability set.</p> : (
-            <table className="hms-table">
-              <thead><tr><th>Day</th><th>Hours</th><th>Slot</th></tr></thead>
-              <tbody>
-                {schedules.map(item => (
-                  <tr key={`${item.dayOfWeek}-${item.startTime}`}>
-                    <td>{DAYS[item.dayOfWeek]}</td><td>{item.startTime} – {item.endTime}</td><td>{item.slotMinutes} min</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="hms-table-wrap">
+              <table className="hms-table">
+                <thead><tr><th>Day</th><th>Hours</th><th>Slot</th></tr></thead>
+                <tbody>
+                  {schedules.map(item => (
+                    <tr key={`${item.dayOfWeek}-${item.startTime}`}>
+                      <td>{DAYS[item.dayOfWeek]}</td><td>{item.startTime} – {item.endTime}</td><td>{item.slotMinutes} min</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
           {canEditSchedule && <div className="hms-modal-actions"><button type="button" className="hms-btn primary" onClick={onEditSchedule}>Edit availability</button></div>}
         </>
@@ -424,11 +426,82 @@ function ProfileModal({ member, onClose, onEditProfile, canEditProfile, onEditSc
     </Modal>
   );
 }
-const EMPTY = {
+function localToday() {
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+function DepartmentField({ departments, value, onChange, onAdded }) {
+  const { toast } = useFeedback();
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  async function saveDepartment() {
+    const trimmed = name.trim();
+    if (trimmed.length < 2) return toast.error('Enter a department name (at least 2 characters).');
+
+    setSaving(true);
+    try {
+      const res = await api('/staff/departments', { method: 'POST', body: { name: trimmed } });
+      toast.success(res.message || 'Department added.');
+      setName('');
+      setAdding(false);
+      await onAdded(res.data);
+    } catch (err) {
+      toast.error(err);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <>
+      <Field label="Department">
+        <select
+          value={value}
+          onChange={event => {
+            if (event.target.value === '__ADD_DEPARTMENT__') {
+              setAdding(true);
+              return;
+            }
+            setAdding(false);
+            onChange(event.target.value);
+          }}
+        >
+          <option value="">None</option>
+          {departments.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          <option value="__ADD_DEPARTMENT__">+ Add department…</option>
+        </select>
+      </Field>
+      {adding && (
+        <Field label="New department" wide>
+          <div className="hms-inline-form">
+            <input
+              value={name}
+              maxLength={80}
+              onChange={event => setName(event.target.value)}
+              placeholder="e.g. Cardiology"
+              autoFocus
+            />
+            <button type="button" className="hms-btn small primary" disabled={saving} onClick={saveDepartment}>
+              {saving ? 'Adding…' : 'Add department'}
+            </button>
+            <button type="button" className="hms-btn small ghost" disabled={saving} onClick={() => { setAdding(false); setName(''); }}>
+              Cancel
+            </button>
+          </div>
+        </Field>
+      )}
+    </>
+  );
+}
+
+const createEmptyStaff = () => ({
   firstName: '', lastName: '', email: '', phone: '',
   gender: 'UNDISCLOSED', dateOfBirth: '',
   qualification: '', departmentId: '',
-  joiningDate: new Date().toISOString().slice(0, 10),
+  joiningDate: localToday(),
   specialization: '', medicalRegistrationNumber: '',
   registrationCouncil: '',
   opdRoom: '', consultationFee: '0',
@@ -437,7 +510,7 @@ const EMPTY = {
   nursingQualification: '',
   nursingRegistrationNumber: '',
   availableShifts: []
-};
+});
 
 const SPECIALIZATIONS = [
   'General Medicine',
@@ -464,7 +537,7 @@ function RegisterModal({ type, onClose, onSaved }) {
   const departments = useAsync(() => api('/staff/departments').then(res => res.data || []), []);
   const isNurseForm = type === 'NURSE';
   const wardList = useAsync(() => (isNurseForm ? api('/staff/wards').then(res => res.data || []) : Promise.resolve([])), []);
-  const [form, setForm] = useState({ ...EMPTY, wardId: '', employmentStatus: 'ACTIVE' });
+  const [form, setForm] = useState(() => ({ ...createEmptyStaff(), wardId: '', employmentStatus: 'ACTIVE' }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const isDoctor = type === 'DOCTOR';
@@ -551,83 +624,56 @@ function RegisterModal({ type, onClose, onSaved }) {
     <Modal title={`Register ${isDoctor ? 'doctor' : 'nurse'}`} onClose={onClose} size={isDoctor ? 'large' : undefined}>
       <form onSubmit={submit} noValidate>
         {error && <div className="hms-error" role="alert">{error}</div>}
-        <ErrorBanner error={departments.error} />
+        <ErrorBanner error={departments.error || wardList.error} onRetry={() => { departments.reload(); wardList.reload(); }} />
 
         <div className="hms-form-grid">
-          {isNurseForm ? (
-            <>
           <Field label="First name *"><input value={form.firstName} onChange={setName('firstName')} maxLength={80} placeholder="Letters only" /></Field>
           <Field label="Last name *"><input value={form.lastName} onChange={setName('lastName')} maxLength={80} placeholder="Letters only" /></Field>
           <Field label="Phone *"><input value={form.phone} onChange={setDigits('phone')} maxLength={10} inputMode="numeric" placeholder="10-digit mobile number" /></Field>
           <Field label="Email *"><input type="email" value={form.email} onChange={set('email')} placeholder="name@gmail.com" /></Field>
-          <Field label="Department">
-            <select value={form.departmentId} onChange={set('departmentId')}>
-              <option value="">None</option>
-              {(departments.data || []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
-          </Field>
-          <Field label="Qualification"><input value={form.qualification} onChange={set('qualification')} placeholder="e.g. GNM, B.Sc Nursing" /></Field>
-          <Field label="Assigned ward" hint="Optional. A nurse sees only the patients in this ward.">
-            <select value={form.wardId} onChange={set('wardId')}>
-              <option value="">Not assigned yet</option>
-              {(wardList.data || []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
-          </Field>
-          <Field label="Employment status">
-            <select value={form.employmentStatus} onChange={set('employmentStatus')}>
-              {['ACTIVE', 'ON_LEAVE'].map(item => <option key={item} value={item}>{titleCase(item)}</option>)}
-            </select>
-          </Field>
-          <Field label="Available shifts" wide>
-            <div className="hms-inline-form">
-              {SHIFTS.map(shift => (
-                <label key={shift} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                  <input type="checkbox" checked={form.availableShifts.includes(shift)} onChange={() => toggleShift(shift)} />
-                  {titleCase(shift)}
-                </label>
-              ))}
-            </div>
-          </Field>
-          
-            </>
-          ) : (
-            <>
-          <Field label="First name *"><input value={form.firstName} onChange={setName('firstName')} maxLength={80} placeholder="Letters only" /></Field>
-          <Field label="Last name *"><input value={form.lastName} onChange={setName('lastName')} maxLength={80} placeholder="Letters only" /></Field>
-          <Field label="Email *"><input type="email" value={form.email} onChange={set('email')} placeholder="name@gmail.com" /></Field>
-          <Field label="Phone *"><input value={form.phone} onChange={setDigits('phone')} maxLength={10} inputMode="numeric" placeholder="10-digit mobile number" /></Field>
           <Field label="Gender"><select value={form.gender} onChange={set('gender')}>{GENDERS.map(item => <option key={item} value={item}>{titleCase(item)}</option>)}</select></Field>
-          <Field label="Date of birth"><input type="date" value={form.dateOfBirth} onChange={set('dateOfBirth')} /></Field>
-          <Field label="Department">
-            <select value={form.departmentId} onChange={set('departmentId')}>
-              <option value="">None</option>
-              {(departments.data || []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
-          </Field>
+          <Field label="Date of birth"><input type="date" max={localToday()} value={form.dateOfBirth} onChange={set('dateOfBirth')} /></Field>
+          <DepartmentField
+            departments={departments.data || []}
+            value={form.departmentId}
+            onChange={departmentId => setForm(previous => ({ ...previous, departmentId }))}
+            onAdded={async created => {
+              await departments.reload();
+              if (created?.id) setForm(previous => ({ ...previous, departmentId: created.id }));
+            }}
+          />
           <Field label="Joining date *"><input type="date" value={form.joiningDate} onChange={set('joiningDate')} /></Field>
-          <Field label="Qualification"><input value={form.qualification} onChange={set('qualification')} /></Field>
+          <Field label="Qualification"><input value={form.qualification} onChange={set('qualification')} placeholder={isNurseForm ? 'e.g. GNM, B.Sc Nursing' : undefined} /></Field>
           <Field label="Experience (years)"><input type="number" min="0" max="70" value={form.experienceYears} onChange={set('experienceYears')} /></Field>
 
           {isDoctor ? (
             <>
               <Field label="Specialization *">
-  <select value={form.specialization} onChange={set('specialization')}>
-    <option value="">Select specialization</option>
-    {SPECIALIZATIONS.map(item => (
-      <option key={item} value={item}>{item}</option>
-    ))}
-  </select>
-</Field>
+                <select value={form.specialization} onChange={set('specialization')}>
+                  <option value="">Select specialization</option>
+                  {SPECIALIZATIONS.map(item => (
+                    <option key={item} value={item}>{item}</option>
+                  ))}
+                </select>
+              </Field>
               <Field label="Medical registration no. *"><input value={form.medicalRegistrationNumber} onChange={set('medicalRegistrationNumber')} /></Field>
-            
               <Field label="OPD room"><input value={form.opdRoom} onChange={set('opdRoom')} /></Field>
               <Field label="Consultation fee"><input type="number" min="0" step="0.01" value={form.consultationFee} onChange={set('consultationFee')} /></Field>
-              
             </>
           ) : (
             <>
-              <Field label="Nursing qualification"><input value={form.nursingQualification} onChange={set('nursingQualification')} /></Field>
               <Field label="Nursing registration no."><input value={form.nursingRegistrationNumber} onChange={set('nursingRegistrationNumber')} /></Field>
+              <Field label="Assigned ward" hint="Optional. A nurse sees only the patients in this ward.">
+                <select value={form.wardId} onChange={set('wardId')}>
+                  <option value="">Not assigned yet</option>
+                  {(wardList.data || []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+              </Field>
+              <Field label="Employment status">
+                <select value={form.employmentStatus} onChange={set('employmentStatus')}>
+                  {['ACTIVE', 'ON_LEAVE'].map(item => <option key={item} value={item}>{titleCase(item)}</option>)}
+                </select>
+              </Field>
               <Field label="Available shifts" wide>
                 <div className="hms-inline-form">
                   {SHIFTS.map(shift => (
@@ -638,8 +684,6 @@ function RegisterModal({ type, onClose, onSaved }) {
                   ))}
                 </div>
               </Field>
-            </>
-          )}
             </>
           )}
           
@@ -742,17 +786,21 @@ function EditStaffModal({ member, onClose, onSaved }) {
     <Modal title={`Edit ${isDoctor ? `Dr. ${fullName(member)}` : fullName(member)}`} onClose={onClose} size={isDoctor ? 'large' : undefined}>
       <form onSubmit={submit} noValidate>
         {error && <div className="hms-error" role="alert">{error}</div>}
+        <ErrorBanner error={departments.error} onRetry={departments.reload} />
         <div className="hms-form-grid">
           <Field label="First name *"><input value={form.firstName} onChange={setName('firstName')} maxLength={80} /></Field>
           <Field label="Last name *"><input value={form.lastName} onChange={setName('lastName')} maxLength={80} /></Field>
           <Field label="Phone *"><input value={form.phone} onChange={setDigits('phone')} maxLength={10} inputMode="numeric" /></Field>
           <Field label="Email *"><input type="email" value={form.email} onChange={set('email')} /></Field>
-          <Field label="Department">
-            <select value={form.departmentId} onChange={set('departmentId')}>
-              <option value="">None</option>
-              {(departments.data || []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
-          </Field>
+          <DepartmentField
+            departments={departments.data || []}
+            value={form.departmentId}
+            onChange={departmentId => setForm(previous => ({ ...previous, departmentId }))}
+            onAdded={async created => {
+              await departments.reload();
+              if (created?.id) setForm(previous => ({ ...previous, departmentId: created.id }));
+            }}
+          />
           <Field label="Qualification"><input value={form.qualification} onChange={set('qualification')} /></Field>
           <Field label="Experience (years)"><input type="number" min="0" max="70" value={form.experienceYears} onChange={set('experienceYears')} /></Field>
 
@@ -1025,7 +1073,7 @@ export default function Staff({ type, initialTab = 'directory', navigate }) {
           canManageWards={isStaffAdmin && can('staff:reassign_duties')}
         />
       )}
-      {editing && <EditStaffModal member={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); list.reload(); }} />}
+      {editing && <EditStaffModal member={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); list.reload(); accountsList.reload(); }} />}
       {schedule && <ScheduleModal doctor={schedule} onClose={() => setSchedule(null)} onSaved={() => { setSchedule(null); list.reload(); }} />}
       {issued && <PasswordModal issued={issued} onClose={() => setIssued(null)} />}
       {registering && <RegisterModal type={type} onClose={() => setRegistering(false)} onSaved={() => { setRegistering(false); list.reload(); }} />}

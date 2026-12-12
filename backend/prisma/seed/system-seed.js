@@ -170,13 +170,41 @@ async function seedSystemData() {
             id: 'singleton',
             name: 'Shri Krishna Hospital',
             legalName: 'KPME/BGK/2026/00123',
-            address: 'Near Bus Stand, Main Road, Jamakhandi, Dist. Bagalkot, Karnataka - 587301',
+            address: 'Near Bus Stand, Main Road, Jamkhandi, Dist. Bagalkot, Karnataka - 587301',
             phone: '+91 98765 43210',
             email: 'billing@shrikrishnahospital.in',
             taxNumber: '29AABCS1234F1Z5'
         },
         update: {}
     });
+
+    // 5b. Default clinical and support departments (idempotent: existing records keep custom names/status)
+    const defaultDepartments = [
+        { code: 'GEN', name: 'General Medicine' },
+        { code: 'CARD', name: 'Cardiology' },
+        { code: 'NEUR', name: 'Neurology' },
+        { code: 'ORTH', name: 'Orthopedics' },
+        { code: 'PED', name: 'Pediatrics' },
+        { code: 'EMER', name: 'Emergency Medicine' },
+        { code: 'GYN', name: 'Gynecology & Obstetrics' },
+        { code: 'SURG', name: 'General Surgery' },
+        { code: 'ENT', name: 'ENT' },
+        { code: 'OPHTH', name: 'Ophthalmology' },
+        { code: 'DERM', name: 'Dermatology' },
+        { code: 'RAD', name: 'Radiology' },
+        { code: 'ANES', name: 'Anesthesiology' },
+        { code: 'NURS', name: 'Nursing' },
+        { code: 'LAB', name: 'Laboratory' },
+        { code: 'PHARM', name: 'Pharmacy' }
+    ];
+
+    for (const department of defaultDepartments) {
+        await prisma.department.upsert({
+            where: { code: department.code },
+            update: {},
+            create: { ...department, isActive: true }
+        });
+    }
 
     // 6. Verify database counts
     const [roleCount, permissionCount, assignmentCount] =

@@ -225,75 +225,91 @@ async function billableItems(patientId) {
 
 // options (seed scripts only): invoiceNumber, issuedAt. Normal requests omit them.
 async function createInvoice(user, { patientId, appointmentId, dueDate, discount, tax, lines }, options = {}) {
-    const patient = await prisma.patient.findUnique({ where: { id: patientId }, select: { id: true } });
+    const runTx = fn => (typeof prisma.$transaction === 'function' ? prisma.$transaction(fn, TX_OPTIONS) : fn(prisma));
 
-    if (!patient) throw new HttpError(404, 'Patient not found.');
-
-    // Every linked charge must belong to this patient and not be billed already.
-    for (const line of lines) {
-        const sources = [line.appointmentId, line.labOrderItemId, line.pharmacySaleId].filter(Boolean);
-
-        if (sources.length > 1) {
-            throw new HttpError(400, 'A line can be linked to only one source.');
+    const invoice = await runTx(async tx => {
+        if (typeof tx.$executeRawUnsafe === 'function') {
+            await lockRow(tx, 'patients', patientId);
         }
 
-        const checks = [
-            [line.appointmentId, () => prisma.appointment.findFirst({ where: { id: line.appointmentId, patientId }, select: { id: true } }), { appointmentId: line.appointmentId }],
-            [line.labOrderItemId, () => prisma.labOrderItem.findFirst({ where: { id: line.labOrderItemId, order: { patientId } }, select: { id: true } }), { labOrderItemId: line.labOrderItemId }],
-            [line.pharmacySaleId, () => prisma.pharmacySale.findFirst({ where: { id: line.pharmacySaleId, patientId }, select: { id: true } }), { pharmacySaleId: line.pharmacySaleId }]
-        ];
+        const patient = await tx.patient.findUnique({ where: { id: patientId }, select: { id: true } });
 
-        for (const [sourceId, find, key] of checks) {
-            if (!sourceId) continue;
+        if (!patient) throw new HttpError(404, 'Patient not found.');
 
-            if (!(await find())) {
-                throw new HttpError(400, 'A linked charge does not belong to this patient.');
+        if (appointmentId) {
+            const linkedAppt = await tx.appointment.findFirst({ where: { id: appointmentId, patientId }, select: { id: true } });
+
+            if (!linkedAppt) throw new HttpError(400, 'Linked appointment does not belong to this patient.');
+        }
+
+        // Every linked charge must belong to this patient and not be billed already.
+        for (const line of lines) {
+            const sources = [line.appointmentId, line.labOrderItemId, line.pharmacySaleId].filter(Boolean);
+
+            if (sources.length > 1) {
+                throw new HttpError(400, 'A line can be linked to only one source.');
             }
 
-            const billed = await prisma.invoiceLine.findFirst({
-                where: { ...key, invoice: { status: { not: 'CANCELLED' } } },
-                select: { id: true }
-            });
+            const checks = [
+                [line.appointmentId, () => tx.appointment.findFirst({ where: { id: line.appointmentId, patientId }, select: { id: true } }), { appointmentId: line.appointmentId }],
+                [line.labOrderItemId, () => tx.labOrderItem.findFirst({ where: { id: line.labOrderItemId, order: { patientId } }, select: { id: true } }), { labOrderItemId: line.labOrderItemId }],
+                [line.pharmacySaleId, () => tx.pharmacySale.findFirst({ where: { id: line.pharmacySaleId, patientId }, select: { id: true } }), { pharmacySaleId: line.pharmacySaleId }]
+            ];
 
-            if (billed) throw new HttpError(409, 'A linked charge has already been invoiced.');
+            for (const [sourceId, find, key] of checks) {
+                if (!sourceId) continue;
+
+                if (!(await find())) {
+                    throw new HttpError(400, 'A linked charge does not belong to this patient.');
+                }
+
+                const billed = await tx.invoiceLine.findFirst({
+                    where: { ...key, invoice: { status: { not: 'CANCELLED' } } },
+                    select: { id: true }
+                });
+
+                if (billed) throw new HttpError(409, 'A linked charge has already been invoiced.');
+            }
         }
-    }
 
-    const lineData = lines.map(line => ({
-        category: line.category,
-        description: line.description,
-        quantity: line.quantity,
-        unitPrice: line.unitPrice,
-        amount: fromCents(toCents(line.unitPrice) * line.quantity),
-        appointmentId: line.appointmentId || null,
-        labOrderItemId: line.labOrderItemId || null,
-        pharmacySaleId: line.pharmacySaleId || null
-    }));
+        const lineData = lines.map(line => ({
+            category: line.category,
+            description: line.description,
+            quantity: line.quantity,
+            unitPrice: line.unitPrice,
+            amount: fromCents(toCents(line.unitPrice) * line.quantity),
+            appointmentId: line.appointmentId || null,
+            labOrderItemId: line.labOrderItemId || null,
+            pharmacySaleId: line.pharmacySaleId || null
+        }));
 
-    const subtotal = lineData.reduce((sum, line) => sum + toCents(line.amount), 0);
-    const discountCents = toCents(discount);
-    const taxCents = toCents(tax);
+        const subtotal = lineData.reduce((sum, line) => sum + toCents(line.amount), 0);
+        const discountCents = toCents(discount);
+        const taxCents = toCents(tax);
+        const totalCents = subtotal - discountCents + taxCents;
 
-    if (subtotal <= 0) throw new HttpError(400, 'An invoice needs at least one chargeable line.');
-    if (discountCents > subtotal) throw new HttpError(400, 'Discount cannot exceed the subtotal.');
+        if (subtotal <= 0) throw new HttpError(400, 'An invoice needs at least one chargeable line.');
+        if (discountCents > subtotal) throw new HttpError(400, 'Discount cannot exceed the subtotal.');
+        if (totalCents <= 0) throw new HttpError(400, 'The invoice total must be greater than zero.');
 
-    const invoice = await prisma.invoice.create({
-        data: {
-            invoiceNumber: options.invoiceNumber || newNumber('INV'),
-            patientId,
-            appointmentId: appointmentId || null,
-            status: 'ISSUED',
-            issuedAt: options.issuedAt || new Date(),
-            ...(options.issuedAt ? { createdAt: options.issuedAt } : {}),
-            dueDate: dueDate || null,
-            subtotal: fromCents(subtotal),
-            discount: fromCents(discountCents),
-            tax: fromCents(taxCents),
-            total: fromCents(subtotal - discountCents + taxCents),
-            createdById: user.id,
-            lines: { create: lineData }
-        },
-        include: invoiceInclude
+        return tx.invoice.create({
+            data: {
+                invoiceNumber: options.invoiceNumber || newNumber('INV'),
+                patientId,
+                appointmentId: appointmentId || null,
+                status: 'ISSUED',
+                issuedAt: options.issuedAt || new Date(),
+                ...(options.issuedAt ? { createdAt: options.issuedAt } : {}),
+                dueDate: dueDate || null,
+                subtotal: fromCents(subtotal),
+                discount: fromCents(discountCents),
+                tax: fromCents(taxCents),
+                total: fromCents(totalCents),
+                createdById: user.id,
+                lines: { create: lineData }
+            },
+            include: invoiceInclude
+        });
     });
 
     return presentInvoice(invoice, await resolveExtraContext(invoice));
@@ -312,7 +328,7 @@ async function applyPayment(tx, invoiceId, { amount, method, reference }, user, 
     if (!invoice) throw new HttpError(404, 'Invoice not found.');
 
     if (!['ISSUED', 'PARTIALLY_PAID'].includes(invoice.status)) {
-        throw new HttpError(409, `A payment cannot be recorded on a ${invoice.status.toLowerCase().replace('_', ' ')} invoice.`);
+        throw new HttpError(409, `A payment cannot be recorded on a ${invoice.status.toLowerCase().replace(/_/g, ' ')} invoice.`);
     }
 
     const balance = toCents(invoice.total) - toCents(invoice.amountPaid);

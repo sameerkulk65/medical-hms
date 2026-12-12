@@ -192,8 +192,55 @@ async function getDepartments() {
     });
 }
 
+// Create or reactivate a hospital department
+async function createDepartment(name) {
+    const trimmed = String(name || '').trim();
+
+    if (trimmed.length < 2) {
+        const error = new Error('Department name must be at least 2 characters.');
+        error.status = 400;
+        throw error;
+    }
+
+    const existing = await prisma.department.findFirst({
+        where: { name: trimmed }
+    });
+
+    if (existing) {
+        if (!existing.isActive) {
+            return prisma.department.update({
+                where: { id: existing.id },
+                data: { isActive: true },
+                select: { id: true, code: true, name: true }
+            });
+        }
+
+        return { id: existing.id, code: existing.code, name: existing.name };
+    }
+
+    const prefix = trimmed.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 5) || 'DEPT';
+
+    for (let attempt = 0; attempt < 5; attempt++) {
+        const code = attempt === 0 ? prefix : `${prefix}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+        const clash = await prisma.department.findUnique({ where: { code }, select: { id: true } });
+
+        if (!clash) {
+            return prisma.department.create({
+                data: { code, name: trimmed, isActive: true },
+                select: { id: true, code: true, name: true }
+            });
+        }
+    }
+
+    return prisma.department.create({
+        data: { code: `DEPT-${crypto.randomBytes(3).toString('hex').toUpperCase()}`, name: trimmed, isActive: true },
+        select: { id: true, code: true, name: true }
+    });
+}
+
 module.exports = {
     createStaff,
     getStaff,
-    getDepartments
+    getDepartments,
+    createDepartment
 };

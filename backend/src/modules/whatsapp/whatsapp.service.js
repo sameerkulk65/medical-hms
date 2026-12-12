@@ -121,7 +121,7 @@ async function resend(user, flagId, req) {
     const flag = await prisma.patientCriticalFlag.findUnique({ where: { id: flagId }, select: flagForWhatsapp });
 
     if (!flag) throw new HttpError(404, 'Critical flag not found.');
-    if (flag.resolvedAt) throw new HttpError(409, 'This flag is resolved, so no alert is sent.');
+    if (flag.resolvedAt) throw new HttpError(409, 'This flag is already resolved, so no alert was sent.');
 
     const { resendCooldownMinutes } = readConfig();
     const previous = await prisma.whatsappDelivery.findMany({ where: { criticalFlagId: flagId }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
