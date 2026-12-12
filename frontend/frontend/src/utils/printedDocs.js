@@ -100,8 +100,11 @@ export function printWithTitle(printTitle, onAfterMark) {
   const nextTitle = safeFileName(printTitle || prevTitle);
   document.title = nextTitle;
 
+  document.documentElement.classList.add('printing-doc');
+
   const restore = () => {
     document.title = prevTitle;
+    document.documentElement.classList.remove('printing-doc');
     window.removeEventListener('afterprint', restore);
   };
 

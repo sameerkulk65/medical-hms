@@ -13,8 +13,7 @@ import {
   ShieldCheck,
   ClipboardList,
   Monitor,
-  LogOut,
-  Sun,
+    Sun,
   Moon,
   ChevronDown,
   ChevronRight,
@@ -315,7 +314,16 @@ export default function Layout({ route, navigate, children }) {
       <aside className={`sidebar ${mobileNavOpen ? 'open' : ''}`}>
 
         <div className="sidebar-brand-row">
-          <h2>Shri Krishna Hospital</h2>
+          <div className="sidebar-brand">
+            <img
+              className="sidebar-logo"
+              src={hospitalLogo}
+              width="72"
+              height="72"
+              alt="Shri Krishna Hospital, Jamkhandi"
+            />
+            <h2>Shri Krishna Hospital</h2>
+          </div>
           <button
             type="button"
             className="sidebar-close-btn"
@@ -333,44 +341,6 @@ export default function Layout({ route, navigate, children }) {
         <nav aria-label="Main menu">
           {NAV_GROUPS.map(renderGroup)}
         </nav>
-
-        {/* Sign Out */}
-        <button
-          type="button"
-          className="logout"
-          onClick={logout}
-        >
-          <LogOut size={17} />
-          <span>Sign Out</span>
-        </button>
-
-        {/* Theme Toggle */}
-        <button
-          type="button"
-          className="sidebar-theme-toggle"
-          onClick={() =>
-            setTheme((value) =>
-              value === 'light' ? 'dark' : 'light'
-            )
-          }
-          aria-label={
-            theme === 'light'
-              ? 'Switch to dark mode'
-              : 'Switch to light mode'
-          }
-          aria-pressed={theme === 'dark'}
-          title={
-            theme === 'light'
-              ? 'Switch to dark mode'
-              : 'Switch to light mode'
-          }
-        >
-          {theme === 'light' ? (
-            <Moon size={21} />
-          ) : (
-            <Sun size={21} />
-          )}
-        </button>
 
       </aside>
 
@@ -427,14 +397,32 @@ export default function Layout({ route, navigate, children }) {
               </button>
             )}
 
-            {/* Hospital Logo */}
-            <div className="dashboard-medical-logo">
-              <img
-                src={hospitalLogo}
-                width="56"
-                height="56"
-                alt="Shri Krishna Hospital, Jamkhandi"
-              />
+            {/* Theme toggle + Sign out, beside the account pill */}
+            <div className="topbar-icon-group">
+              <button
+                type="button"
+                className="topbar-icon-btn"
+                onClick={() => setTheme((value) => (value === 'light' ? 'dark' : 'light'))}
+                aria-label={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
+                aria-pressed={theme === 'dark'}
+                title={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
+              >
+                {theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}
+              </button>
+
+              <button
+                type="button"
+                className="topbar-icon-btn topbar-signout-btn"
+                onClick={logout}
+                aria-label="Sign out"
+                title="Sign out"
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M10 4H5v16h5" />
+                  <path d="M9 12h11" />
+                  <path d="M15 7l5 5-5 5" />
+                </svg>
+              </button>
             </div>
 
           </div>

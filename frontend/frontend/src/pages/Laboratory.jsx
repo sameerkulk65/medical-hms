@@ -83,7 +83,7 @@ export function LabOrderModal({ patient: presetPatient, initialSelected = [], on
           {canSeeBilling ? `Tests (${selected.length} selected · ${formatMoney(total)})` : `Tests (${selected.length} selected)`}
         </h4>
         {tests.loading ? <Spinner /> : visible.length === 0 ? (
-          <EmptyState title="No tests in the catalog" hint="Add tests on the Test catalog tab first." />
+          <EmptyState title="No tests in the catalogue" hint="Add tests on the Test catalogue tab first." />
         ) : (
           <div className="hms-table-wrap" style={{ maxHeight: 280, overflowY: 'auto' }}>
             <table className="hms-table">
@@ -660,7 +660,7 @@ function CatalogueTab() {
         </div>
 
         {list.loading && !list.data ? <Spinner /> : rows.length === 0 && !list.error ? (
-          <EmptyState title={query ? 'No tests match' : 'The test catalog is empty'} hint={can('lab:process') && !query ? 'Add the tests your laboratory performs.' : undefined} />
+          <EmptyState title={query ? 'No tests match' : 'The test catalogue is empty'} hint={can('lab:process') && !query ? 'Add the tests your laboratory performs.' : undefined} />
         ) : (
           <div className="hms-table-wrap">
             <table className="hms-table">
@@ -741,7 +741,7 @@ export default function Laboratory() {
         tabs={[
           { value: 'orders', label: 'Lab orders' },
           { value: 'reports', label: 'Lab reports' },
-          { value: 'catalogue', label: 'Test catalog' }
+          { value: 'catalogue', label: 'Test catalogue' }
         ]}
       />
       {tab === 'orders' ? <OrdersTab key="orders" /> : tab === 'reports' ? <OrdersTab key="reports" reportsOnly /> : <CatalogueTab />}

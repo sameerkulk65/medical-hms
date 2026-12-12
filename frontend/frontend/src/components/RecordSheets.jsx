@@ -371,7 +371,10 @@ export function InvoiceSheet({ invoice, onClose }) {
           <div>
             <h2 style={{ margin: 0, color: '#073b55', textTransform: 'uppercase', letterSpacing: 0.5 }}>{hospital.name}</h2>
             <div style={{ fontSize: 12.5, color: '#334' }}>
-              <strong>Dr. Abhishek Kulkarni</strong> · Reg. No.: <strong>{hospital.legalName || DEFAULT_HOSPITAL.legalName}</strong>
+              <strong>Dr. Abhishek Kulkarni</strong>
+            </div>
+            <div style={{ fontSize: 12.5, color: '#334' }}>
+              Reg. No.: <strong>{hospital.legalName || DEFAULT_HOSPITAL.legalName}</strong>
             </div>
             {doctorDisplay && <div style={{ fontSize: 12.5, color: '#334' }}>{doctorDisplay}</div>}
           </div>

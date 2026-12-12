@@ -91,7 +91,10 @@ app.use('/api', (req, res, next) => {
 // General abuse protection for the whole API
 app.use('/api', rateLimit({
     windowMs: 15 * 60 * 1000,
-    limit: 600,
+    // Many staff can share one public address (hospital network), so this is generous.
+    // Sign-in, registration and password reset have their own much stricter limits.
+    // API_RATE_LIMIT overrides it (requests per 15 minutes per address).
+    limit: Number.parseInt(process.env.API_RATE_LIMIT, 10) > 0 ? Number.parseInt(process.env.API_RATE_LIMIT, 10) : 3000,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: {
