@@ -127,6 +127,46 @@ router.post('/medicines/:id/adjust', requirePermission('pharmacy:manage'), preve
     res.json({ success: true, message: 'Stock adjusted.', data: batch });
 });
 
+// ---- Direct counter sales ----------------------------------------------
+
+const salesQuery = paging.extend({
+    search: z.string().trim().max(100).optional(),
+    todayOnly: z.enum(['true', 'false']).optional().transform(value => value === 'true')
+});
+
+const saleItemSchema = z.object({
+    medicineId: z.string().uuid(),
+    quantity: z.coerce.number().int().min(1).max(100000).optional(),
+    bundles: z.coerce.number().int().min(1).max(10000).optional()
+}).refine(item => item.quantity != null || item.bundles != null, {
+    message: 'Quantity or number of bundles is required.'
+});
+
+const saleSchema = z.object({
+    patientId: z.string().uuid().optional().nullable(),
+    note: optionalText(160),
+    items: z.array(saleItemSchema).min(1, 'Add at least one medicine').max(30)
+});
+
+router.get('/sales', requirePermission('pharmacy:read'), async (req, res) => {
+    const query = parse(salesQuery, req.query);
+    const { data, total } = await service.listSales(query);
+
+    res.json({ success: true, data, pagination: pageMeta(total, query) });
+});
+
+router.post('/sales', requirePermission('pharmacy:dispense'), preventReadOnlyWrites, async (req, res) => {
+    const body = parse(saleSchema, req.body);
+    const sale = await service.recordSale(body, req.user);
+
+    audit(req, 'PHARMACY_SALE_CREATE', 'PharmacySale', sale.id, `Counter sale ${sale.saleNumber} (${sale.totalUnits} units)`);
+    res.status(201).json({
+        success: true,
+        message: `Sale ${sale.saleNumber} recorded (${sale.totalUnits} ${sale.totalUnits === 1 ? 'unit' : 'units'}).`,
+        data: sale
+    });
+});
+
 // ---- Prescriptions ------------------------------------------------------
 
 const prescriptionQuery = paging.extend({

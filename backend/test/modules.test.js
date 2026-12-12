@@ -224,6 +224,92 @@ test('pharmacy: reading stock needs pharmacy:read, and ids are validated', async
     } finally { await ctx.server.close(); }
 });
 
+test('pharmacy: direct counter sale deducts FEFO stock, supports bundles, and records movements', async () => {
+    const batches = [
+        { id: UID(1), medicineId: UID(8), quantity: 20, expiryDate: future(300) },
+        { id: UID(2), medicineId: UID(8), quantity: 5, expiryDate: future(20) }
+    ];
+    const state = { updates: [], movements: [], sale: null };
+    const fake = {
+        $transaction: async fn => fn(fake),
+        medicine: {
+            findMany: async () => [{ id: UID(8), name: 'Paracetamol 650', isActive: true, sellingPrice: 2.5, packSize: 10 }]
+        },
+        medicineBatch: {
+            findMany: async () => batches.filter(b => b.quantity > 0).sort((a, b) => a.expiryDate - b.expiryDate),
+            updateMany: async ({ where, data }) => {
+                const batch = batches.find(b => b.id === where.id);
+                const take = data.quantity.decrement;
+                if (batch.quantity < take) return { count: 0 };
+                batch.quantity -= take;
+                state.updates.push([batch.id, take]);
+                return { count: 1 };
+            }
+        },
+        pharmacySale: {
+            create: async ({ data }) => {
+                state.sale = data;
+                return {
+                    id: UID(9),
+                    ...data,
+                    createdAt: new Date(),
+                    patient: null,
+                    prescription: null,
+                    soldBy: { id: UID(1), displayName: 'Test User' },
+                    items: data.items.create.map((entry, idx) => ({
+                        id: UID(20 + idx),
+                        ...entry,
+                        batch: { id: entry.batchId, batchNumber: `B${idx + 1}`, expiryDate: future(30), medicine: { id: UID(8), name: 'Paracetamol 650', strength: '650', form: 'TABLET', packSize: 10, packUnit: 'Strip' } }
+                    }))
+                };
+            }
+        },
+        stockMovement: { create: async ({ data }) => { state.movements.push(data); } }
+    };
+
+    const { server, call } = await boot(makeUser('PH', [['pharmacy:dispense']]), fake);
+    try {
+        const res = await call('POST', '/pharmacy/sales', {
+            note: 'Walk-in',
+            items: [{ medicineId: UID(8), bundles: 1 }, { medicineId: UID(8), quantity: 2 }]
+        });
+        assert.equal(res.status, 201);
+        const body = await res.json();
+        assert.deepEqual(state.updates, [[UID(2), 5], [UID(1), 5], [UID(1), 2]]);
+        assert.equal(Number(state.sale.total), 30); // 12 units * 2.50
+        assert.equal(body.data.totalUnits, 12);
+        assert.equal(state.movements.length, 3);
+        assert.ok(state.movements.every(m => m.type === 'DISPENSE_OUT' && m.reason === 'Counter sale: Walk-in'));
+    } finally { await server.close(); }
+});
+
+test('pharmacy: counter sale rejects insufficient unexpired stock and requires pharmacy:dispense', async () => {
+    const fake = {
+        $transaction: async fn => fn(fake),
+        medicine: {
+            findMany: async () => [{ id: UID(8), name: 'Paracetamol 650', isActive: true, sellingPrice: 2.5, packSize: 10 }]
+        },
+        medicineBatch: {
+            findMany: async () => [{ id: UID(1), medicineId: UID(8), quantity: 4, expiryDate: future(30) }],
+            updateMany: async () => ({ count: 1 })
+        }
+    };
+
+    let ctx = await boot(makeUser('PH', [['pharmacy:dispense']]), fake);
+    try {
+        const res = await ctx.call('POST', '/pharmacy/sales', { items: [{ medicineId: UID(8), quantity: 10 }] });
+        assert.equal(res.status, 409);
+        const body = await res.json();
+        assert.equal(body.errors.shortages[0].missing, 6);
+        assert.equal(body.errors.shortages[0].available, 4);
+    } finally { await ctx.server.close(); }
+
+    ctx = await boot(makeUser('X', [['pharmacy:read']]), {});
+    try {
+        assert.equal((await ctx.call('POST', '/pharmacy/sales', { items: [{ medicineId: UID(8), quantity: 1 }] })).status, 403);
+    } finally { await ctx.server.close(); }
+});
+
 // ---- Laboratory ----------------------------------------------------------------
 
 test('lab: a result cannot be entered before the sample is collected', async () => {

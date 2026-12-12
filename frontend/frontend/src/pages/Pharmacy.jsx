@@ -497,6 +497,269 @@ function StockModal({ medicine, mode, onClose, onSaved }) {
   );
 }
 
+function SaleModal({ initialMedicine = null, onClose, onSaved }) {
+  const { can } = useAuth();
+  const { toast } = useFeedback();
+  const medicines = useAsync(() => api('/pharmacy/medicines', { params: { limit: 500 } }).then(res => res.data), []);
+  const [linkPatient, setLinkPatient] = useState(false);
+  const [patient, setPatient] = useState(null);
+  const [note, setNote] = useState('');
+  const [items, setItems] = useState([
+    { key: 1, medicineId: initialMedicine?.id || '', saleMode: 'UNIT', qty: '1' }
+  ]);
+  const [nextRowKey, setNextRowKey] = useState(2);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const catalog = (() => {
+    const loaded = medicines.data || [];
+    if (initialMedicine && !loaded.some(item => item.id === initialMedicine.id)) {
+      return [initialMedicine, ...loaded];
+    }
+    return loaded;
+  })();
+
+  const findMed = id => catalog.find(item => item.id === id) || null;
+  const updateRow = (rowKey, patch) => setItems(list => list.map(row => (row.key === rowKey ? { ...row, ...patch } : row)));
+
+  const rowMetrics = items.map(row => {
+    const med = findMed(row.medicineId);
+    const packSize = Math.max(1, Number(med?.packSize) || 1);
+    const packLabel = (med?.packUnit || defaultPackUnitForForm(med?.form)).toLowerCase();
+    const parsedQty = Number(row.qty);
+    const validQty = Number.isInteger(parsedQty) && parsedQty >= 1;
+    const units = validQty ? (row.saleMode === 'BUNDLE' && packSize > 1 ? parsedQty * packSize : parsedQty) : 0;
+    const unitPrice = Number(med?.sellingPrice || 0);
+    const lineCents = Math.round(unitPrice * 100) * units;
+    return { row, med, packSize, packLabel, parsedQty, validQty, units, unitPrice, lineCents };
+  });
+
+  const totalUnits = rowMetrics.reduce((sum, entry) => sum + entry.units, 0);
+  const totalCents = rowMetrics.reduce((sum, entry) => sum + entry.lineCents, 0);
+
+  async function submit(event) {
+    event.preventDefault();
+    setError('');
+
+    if (linkPatient && !patient) return setError('Select a patient or turn off patient linking for a walk-in sale.');
+
+    const requestedByMedicine = new Map();
+
+    for (const [index, entry] of rowMetrics.entries()) {
+      if (!entry.med) return setError(`Select a medicine for item ${index + 1}.`);
+      if (!entry.validQty) return setError(`Enter a whole-number quantity of at least 1 for ${entry.med.name}.`);
+      requestedByMedicine.set(entry.med.id, (requestedByMedicine.get(entry.med.id) || 0) + entry.units);
+    }
+
+    for (const [medId, needed] of requestedByMedicine.entries()) {
+      const med = findMed(medId);
+      if (med && needed > Number(med.stock || 0)) {
+        return setError(`Not enough unexpired stock for ${med.name}: requested ${needed} units, only ${med.stock} in stock.`);
+      }
+    }
+
+    setBusy(true);
+
+    try {
+      const res = await api('/pharmacy/sales', {
+        method: 'POST',
+        body: {
+          patientId: linkPatient && patient ? patient.id : null,
+          note: note.trim() || null,
+          items: rowMetrics.map(entry => (
+            entry.row.saleMode === 'BUNDLE' && entry.packSize > 1
+              ? { medicineId: entry.med.id, bundles: entry.parsedQty }
+              : { medicineId: entry.med.id, quantity: entry.parsedQty }
+          ))
+        }
+      });
+
+      toast.success(`${res.message} (${formatMoney(res.data?.total ?? totalCents / 100)})`);
+      onSaved(res.data);
+    } catch (err) {
+      const shortages = err.errors?.shortages;
+      setError(shortages
+        ? `${err.message} Short: ${shortages.map(item => `${item.medicine} (${item.missing} short, ${item.available} available)`).join(', ')}.`
+        : describeError(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title="Sell / record pharmacy sale" onClose={onClose} size="large">
+      <form onSubmit={submit} noValidate>
+        {error && <div className="hms-error" role="alert">{error}</div>}
+        <ErrorBanner error={medicines.error} onRetry={medicines.reload} />
+
+        <div className="hms-form-grid" style={{ marginBottom: 14 }}>
+          <Field label="Buyer / reference note" hint="Optional (e.g. Walk-in, customer name, receipt ref)">
+            <input value={note} onChange={event => setNote(event.target.value)} placeholder="Walk-in counter sale" maxLength={160} />
+          </Field>
+          {can('patients:read') && (
+            <Field label="Customer type">
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginTop: 6, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={linkPatient}
+                  onChange={event => {
+                    setLinkPatient(event.target.checked);
+                    if (!event.target.checked) setPatient(null);
+                  }}
+                />
+                <span>Link sale to a registered patient</span>
+              </label>
+            </Field>
+          )}
+          {linkPatient && (
+            <Field label="Patient *" wide>
+              <PatientPicker value={patient} onSelect={setPatient} />
+            </Field>
+          )}
+        </div>
+
+        <h4 style={{ margin: '10px 0 8px' }}>Items sold</h4>
+        {rowMetrics.map((entry, index) => {
+          const { row, med, packSize, packLabel, units, lineCents } = entry;
+          const hasBundle = packSize > 1;
+          const overStock = med && units > Number(med.stock || 0);
+          return (
+            <div
+              key={row.key}
+              style={{
+                border: '1px solid var(--border)',
+                borderRadius: 10,
+                padding: 12,
+                marginBottom: 10
+              }}
+            >
+              <div className="hms-form-grid" style={{ alignItems: 'end' }}>
+                <Field label={`Medicine ${items.length > 1 ? index + 1 : ''} *`}>
+                  <select
+                    value={row.medicineId}
+                    onChange={event => updateRow(row.key, { medicineId: event.target.value, saleMode: 'UNIT' })}
+                  >
+                    <option value="">{medicines.loading ? 'Loading…' : 'Select medicine'}</option>
+                    {catalog.map(item => (
+                      <option key={item.id} value={item.id} disabled={item.stock <= 0}>
+                        {medicineLabel(item)} — {item.stock} in stock ({formatMoney(item.sellingPrice)}/unit)
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+
+                <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                  {hasBundle && (
+                    <Field label="Sell by">
+                      <select value={row.saleMode} onChange={event => updateRow(row.key, { saleMode: event.target.value })}>
+                        <option value="UNIT">Single units</option>
+                        <option value="BUNDLE">{titleCase(packLabel)} ({packSize}/pack)</option>
+                      </select>
+                    </Field>
+                  )}
+                  <Field label={row.saleMode === 'BUNDLE' && hasBundle ? `${titleCase(pluralizeUnit(packLabel))} *` : 'Quantity (units) *'}>
+                    <input
+                      type="number"
+                      min="1"
+                      max="100000"
+                      value={row.qty}
+                      onChange={event => updateRow(row.key, { qty: event.target.value })}
+                    />
+                  </Field>
+                  <button
+                    type="button"
+                    className="hms-btn small danger-ghost"
+                    disabled={items.length === 1}
+                    onClick={() => setItems(list => list.filter(item => item.key !== row.key))}
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+
+              {med && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginTop: 8, fontSize: 12.5 }}>
+                  <span className="hms-muted" style={overStock ? { color: 'var(--danger)' } : undefined}>
+                    {overStock
+                      ? `Requested ${units} units, but only ${med.stock} unexpired units are in stock.`
+                      : `${med.stock} units in stock${hasBundle ? ` (${formatPackSummary(med.stock, packSize, med.packUnit)})` : ''} · ${formatMoney(med.sellingPrice)} / unit`}
+                  </span>
+                  <strong>
+                    {units} {units === 1 ? 'unit' : 'units'} · {formatMoney(lineCents / 100)}
+                  </strong>
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        <button
+          type="button"
+          className="hms-btn ghost"
+          onClick={() => {
+            setItems(list => [...list, { key: nextRowKey, medicineId: '', saleMode: 'UNIT', qty: '1' }]);
+            setNextRowKey(value => value + 1);
+          }}
+        >
+          + Add another item
+        </button>
+
+        <div className="hms-totals">
+          <div><span>Total stock sold</span><span>{totalUnits} {totalUnits === 1 ? 'unit' : 'units'}</span></div>
+          <div className="grand"><span>Total amount</span><span>{formatMoney(totalCents / 100)}</span></div>
+        </div>
+
+        <div className="hms-modal-actions">
+          <button type="button" className="hms-btn ghost" onClick={onClose}>Cancel</button>
+          <button type="submit" className="hms-btn primary" disabled={busy || totalUnits <= 0}>
+            {busy ? 'Recording…' : `Complete sale (${formatMoney(totalCents / 100)})`}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function SaleDetailModal({ sale, onClose }) {
+  return (
+    <Modal title={`Sale ${sale.saleNumber}`} onClose={onClose} size="large">
+      <dl className="hms-details">
+        <div><dt>Sold at</dt><dd>{formatDateTime(sale.createdAt)}</dd></div>
+        <div><dt>Customer</dt><dd>{sale.patient ? `${fullName(sale.patient)} · ${sale.patient.uhid}` : 'Walk-in customer'}</dd></div>
+        <div><dt>Type</dt><dd>{sale.prescription ? `Prescription (${sale.prescription.prescriptionNumber})` : 'Direct counter sale'}</dd></div>
+        <div><dt>Sold by</dt><dd>{sale.soldBy?.displayName || '—'}</dd></div>
+      </dl>
+
+      <div className="hms-table-wrap" style={{ marginTop: 16 }}>
+        <table className="hms-table">
+          <thead><tr><th>Medicine</th><th>Batch</th><th>Expiry</th><th className="num">Units</th><th className="num">Unit price</th><th className="num">Subtotal</th></tr></thead>
+          <tbody>
+            {(sale.items || []).map(item => (
+              <tr key={item.id}>
+                <td>{item.medicine ? medicineLabel(item.medicine) : '—'}</td>
+                <td>{item.batchNumber || '—'}</td>
+                <td>{item.expiryDate ? formatDate(item.expiryDate) : '—'}</td>
+                <td className="num">{item.quantity}</td>
+                <td className="num">{formatMoney(item.unitPrice)}</td>
+                <td className="num">{formatMoney(item.lineTotal)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="hms-totals">
+        <div><span>Total units</span><span>{sale.totalUnits}</span></div>
+        <div className="grand"><span>Total</span><span>{formatMoney(sale.total)}</span></div>
+      </div>
+
+      <div className="hms-modal-actions">
+        <button type="button" className="hms-btn primary" onClick={onClose}>Close</button>
+      </div>
+    </Modal>
+  );
+}
+
 function MedicinesTab({ summary, onSummaryChanged }) {
   const { can } = useAuth();
   const [search, setSearch] = useState('');
@@ -510,6 +773,7 @@ function MedicinesTab({ summary, onSummaryChanged }) {
   const list = useAsync(() => api('/pharmacy/medicines', { params: { page, limit: 15, search: query, status, categoryId } }), [page, query, status, categoryId]);
   const rows = list.data?.data || [];
   const manage = can('pharmacy:manage');
+  const dispense = can('pharmacy:dispense');
   const refresh = () => {
     setDialog(null);
     categories.reload();
@@ -570,7 +834,8 @@ function MedicinesTab({ summary, onSummaryChanged }) {
               {(categories.data || []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
               {manage && <option value="__ADD_CATEGORY__">+ Add category…</option>}
             </select>
-            {manage && <button type="button" className="hms-btn primary" onClick={() => setDialog({ kind: 'medicine' })}>+ Add medicine</button>}
+            {dispense && <button type="button" className="hms-btn primary" onClick={() => setDialog({ kind: 'sale' })}>+ Record sale</button>}
+            {manage && <button type="button" className="hms-btn ghost" onClick={() => setDialog({ kind: 'medicine' })}>+ Add medicine</button>}
           </div>
           <ErrorBanner error={list.error} onRetry={list.reload} />
         </div>
@@ -607,6 +872,19 @@ function MedicinesTab({ summary, onSummaryChanged }) {
                         {hasBundle && <><br /><small className="hms-muted">{formatMoney(item.bundleSellingPrice)} / {(item.packUnit || 'bundle').toLowerCase()}</small></>}
                       </td>
                       <td className="actions">
+                        {dispense && (
+                          <>
+                            <button
+                              type="button"
+                              className="hms-btn small primary"
+                              disabled={item.stock <= 0}
+                              title={item.stock <= 0 ? 'Receive stock before selling' : 'Sell this medicine'}
+                              onClick={() => setDialog({ kind: 'sale', item })}
+                            >
+                              Sell
+                            </button>{' '}
+                          </>
+                        )}
                         {manage && (
                           <>
                             <button type="button" className="hms-btn small ghost" onClick={() => setDialog({ kind: 'receive', item })}>Receive</button>{' '}
@@ -639,6 +917,7 @@ function MedicinesTab({ summary, onSummaryChanged }) {
           }}
         />
       )}
+      {dialog?.kind === 'sale' && <SaleModal initialMedicine={dialog.item || null} onClose={() => setDialog(null)} onSaved={refresh} />}
       {dialog?.kind === 'medicine' && <MedicineModal medicine={dialog.item} onClose={() => { setDialog(null); categories.reload(); }} onSaved={onMedicineSaved} />}
       {dialog?.kind === 'receive' && <StockModal medicine={dialog.item} mode="receive" onClose={() => setDialog(null)} onSaved={refresh} />}
       {dialog?.kind === 'adjust' && <StockModal medicine={dialog.item} mode="adjust" onClose={() => setDialog(null)} onSaved={refresh} />}
@@ -906,6 +1185,97 @@ function PrescriptionsTab({ summary, onSummaryChanged }) {
   );
 }
 
+function SalesTab({ summary, onSummaryChanged }) {
+  const { can } = useAuth();
+  const [search, setSearch] = useState('');
+  const [todayOnly, setTodayOnly] = useState('true');
+  const [page, setPage] = useState(1);
+  const [detail, setDetail] = useState(null);
+  const [selling, setSelling] = useState(false);
+  const query = useDebounced(search);
+
+  const list = useAsync(() => api('/pharmacy/sales', { params: { page, limit: 15, search: query, todayOnly } }), [page, query, todayOnly]);
+  const rows = list.data?.data || [];
+  const dispense = can('pharmacy:dispense');
+
+  const refresh = () => {
+    setSelling(false);
+    onSummaryChanged?.();
+    if (page !== 1) setPage(1);
+    else list.reload();
+  };
+
+  return (
+    <>
+      <div className="hms-stats">
+        <StatCard label="Stock sold today" value={`${summary.data?.unitsSoldToday ?? 0} units`} hint={`${summary.data?.salesTodayCount ?? 0} ${summary.data?.salesTodayCount === 1 ? 'sale' : 'sales'} dispensed today`} loading={summary.loading && !summary.data} />
+        <StatCard label="Pharmacy revenue today" value={formatMoney(summary.data?.revenueToday ?? 0)} tone="success" loading={summary.loading && !summary.data} />
+      </div>
+
+      <Panel flush>
+        <div className="hms-panel-body">
+          <div className="hms-toolbar">
+            <SearchBox value={search} onChange={value => { setSearch(value); setPage(1); }} placeholder="Search sale #, medicine or patient" />
+            <select className="hms-input" style={{ width: 'auto' }} value={todayOnly} onChange={event => { setTodayOnly(event.target.value); setPage(1); }} aria-label="Date range">
+              <option value="true">Today&apos;s sales</option>
+              <option value="false">All sales</option>
+            </select>
+            {dispense && <button type="button" className="hms-btn primary" onClick={() => setSelling(true)}>+ Record sale</button>}
+          </div>
+          <ErrorBanner error={list.error} onRetry={list.reload} />
+        </div>
+
+        {list.loading && !list.data ? <Spinner /> : rows.length === 0 && !list.error ? (
+          <EmptyState
+            title={query ? 'No sales match' : todayOnly === 'true' ? 'No stock sold today yet' : 'No pharmacy sales recorded yet'}
+            hint={dispense ? 'Click "+ Record sale" (or "Sell" on any medicine) when a customer or patient buys items.' : undefined}
+          />
+        ) : (
+          <div className="hms-table-wrap">
+            <table className="hms-table">
+              <thead><tr><th>Sale #</th><th>Time</th><th>Customer / Type</th><th>Items sold</th><th className="num">Units</th><th className="num">Total</th><th>Sold by</th><th /></tr></thead>
+              <tbody>
+                {rows.map(sale => {
+                  const summaryItems = (sale.items || []).map(entry => `${entry.medicine?.name || 'Medicine'} × ${entry.quantity}`);
+                  return (
+                    <tr key={sale.id}>
+                      <td><button type="button" className="hms-link" onClick={() => setDetail(sale)}>{sale.saleNumber}</button></td>
+                      <td>{formatDateTime(sale.createdAt)}</td>
+                      <td>
+                        {sale.patient ? (
+                          <>
+                            <strong>{fullName(sale.patient)}</strong>
+                            <br />
+                            <small className="hms-muted">{sale.patient.uhid}</small>{' '}
+                          </>
+                        ) : (
+                          <span>Walk-in customer </span>
+                        )}
+                        {sale.prescription
+                          ? <Badge value="INFO" label={`Rx ${sale.prescription.prescriptionNumber}`} />
+                          : <Badge value="OK" label="Counter" />}
+                      </td>
+                      <td>{summaryItems.length ? summaryItems.join(', ') : '—'}</td>
+                      <td className="num">{sale.totalUnits}</td>
+                      <td className="num">{formatMoney(sale.total)}</td>
+                      <td>{sale.soldBy?.displayName || '—'}</td>
+                      <td className="actions"><button type="button" className="hms-btn small ghost" onClick={() => setDetail(sale)}>View</button></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <Pagination pagination={list.data?.pagination} onPage={setPage} />
+      </Panel>
+
+      {detail && <SaleDetailModal sale={detail} onClose={() => setDetail(null)} />}
+      {selling && <SaleModal onClose={() => setSelling(false)} onSaved={refresh} />}
+    </>
+  );
+}
+
 export default function Pharmacy() {
   const { can } = useAuth();
   const [tab, setTab] = useState('medicines');
@@ -917,11 +1287,15 @@ export default function Pharmacy() {
       <Tabs
         value={tab}
         onChange={setTab}
-        tabs={[{ value: 'medicines', label: 'Medicines & stock' }, ...(can('prescriptions:read') ? [{ value: 'prescriptions', label: 'Prescriptions' }] : [])]}
+        tabs={[
+          { value: 'medicines', label: 'Medicines & stock' },
+          { value: 'sales', label: 'Sales' },
+          ...(can('prescriptions:read') ? [{ value: 'prescriptions', label: 'Prescriptions' }] : [])
+        ]}
       />
-      {tab === 'medicines'
-        ? <MedicinesTab summary={summary} onSummaryChanged={summary.reload} />
-        : <PrescriptionsTab summary={summary} onSummaryChanged={summary.reload} />}
+      {tab === 'medicines' && <MedicinesTab summary={summary} onSummaryChanged={summary.reload} />}
+      {tab === 'sales' && <SalesTab summary={summary} onSummaryChanged={summary.reload} />}
+      {tab === 'prescriptions' && <PrescriptionsTab summary={summary} onSummaryChanged={summary.reload} />}
     </>
   );
 }

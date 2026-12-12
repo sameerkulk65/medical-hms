@@ -448,6 +448,221 @@ async function cancelPrescription(id, user = null, scope = 'ALL') {
     return prisma.prescription.update({ where: { id }, data: { status: 'CANCELLED' }, include: prescriptionInclude });
 }
 
+// First-expiry-first-out batch deduction for a single medicine inside a transaction.
+async function deductBatchesFefo(tx, { medicineId, unitPrice, needed, prescriptionItemId = null, start, batchBalances }) {
+    const batches = await tx.medicineBatch.findMany({
+        where: { medicineId, quantity: { gt: 0 }, expiryDate: { gte: start } },
+        orderBy: { expiryDate: 'asc' }
+    });
+
+    const saleItems = [];
+    const movements = [];
+    let remaining = needed;
+    let totalCents = 0;
+
+    for (const batch of batches) {
+        if (remaining === 0) break;
+
+        const available = batchBalances.has(batch.id) ? batchBalances.get(batch.id) : batch.quantity;
+        const take = Math.min(available, remaining);
+
+        if (take <= 0) continue;
+
+        const changed = await tx.medicineBatch.updateMany({
+            where: { id: batch.id, quantity: { gte: take } },
+            data: { quantity: { decrement: take } }
+        });
+
+        if (changed.count === 0) continue; // someone else took it; try the next batch
+
+        const balanceAfter = available - take;
+        batchBalances.set(batch.id, balanceAfter);
+        remaining -= take;
+        saleItems.push({
+            batchId: batch.id,
+            prescriptionItemId,
+            quantity: take,
+            unitPrice
+        });
+        movements.push({ batchId: batch.id, quantity: take, balanceAfter });
+        totalCents += Math.round(Number(unitPrice) * 100) * take;
+    }
+
+    return { saleItems, movements, missing: remaining, totalCents };
+}
+
+function presentSale(row) {
+    const items = (row.items || []).map(item => ({
+        id: item.id,
+        batchId: item.batchId,
+        batchNumber: item.batch?.batchNumber || null,
+        expiryDate: item.batch?.expiryDate || null,
+        medicine: item.batch?.medicine || null,
+        quantity: item.quantity,
+        unitPrice: Number(item.unitPrice || 0),
+        lineTotal: Math.round(Number(item.unitPrice || 0) * Number(item.quantity || 0) * 100) / 100
+    }));
+
+    return {
+        id: row.id,
+        saleNumber: row.saleNumber,
+        createdAt: row.createdAt,
+        total: Number(row.total || 0),
+        totalUnits: items.reduce((sum, item) => sum + Number(item.quantity || 0), 0),
+        patient: row.patient || null,
+        prescription: row.prescription || null,
+        soldBy: row.soldBy || null,
+        items
+    };
+}
+
+const saleInclude = {
+    patient: { select: { id: true, uhid: true, firstName: true, lastName: true } },
+    prescription: { select: { id: true, prescriptionNumber: true } },
+    soldBy: { select: { id: true, displayName: true } },
+    items: {
+        include: {
+            batch: {
+                select: {
+                    id: true,
+                    batchNumber: true,
+                    expiryDate: true,
+                    medicine: { select: { id: true, name: true, strength: true, form: true, packSize: true, packUnit: true } }
+                }
+            }
+        }
+    }
+};
+
+async function listSales({ search, todayOnly, page, limit }) {
+    const where = {};
+
+    if (todayOnly) {
+        const { start, end } = dayRangeInTimeZone();
+        where.createdAt = { gte: start, lt: end };
+    }
+
+    if (search) {
+        where.OR = [
+            { saleNumber: { contains: search } },
+            { patient: { uhid: { contains: search } } },
+            { patient: { firstName: { contains: search } } },
+            { patient: { lastName: { contains: search } } },
+            { items: { some: { batch: { medicine: { name: { contains: search } } } } } }
+        ];
+    }
+
+    const [total, rows] = await Promise.all([
+        prisma.pharmacySale.count({ where }),
+        prisma.pharmacySale.findMany({
+            where,
+            include: saleInclude,
+            orderBy: { createdAt: 'desc' },
+            skip: (page - 1) * limit,
+            take: limit
+        })
+    ]);
+
+    return { data: rows.map(presentSale), total };
+}
+
+// Direct counter / per-item pharmacy sale (without a prescription), FEFO and atomic.
+async function recordSale({ patientId = null, note = null, items }, user) {
+    return prisma.$transaction(async tx => {
+        if (patientId) {
+            const patient = await tx.patient.findUnique({ where: { id: patientId }, select: { id: true } });
+            if (!patient) throw new HttpError(404, 'Patient not found.');
+        }
+
+        const medicineIds = [...new Set(items.map(item => item.medicineId))];
+        const medicines = await tx.medicine.findMany({
+            where: { id: { in: medicineIds } },
+            select: { id: true, name: true, isActive: true, sellingPrice: true, packSize: true }
+        });
+        const byId = new Map(medicines.map(med => [med.id, med]));
+
+        const start = today();
+        const saleItems = [];
+        const shortages = [];
+        const movements = [];
+        const batchBalances = new Map();
+        let totalCents = 0;
+
+        for (const item of items) {
+            const medicine = byId.get(item.medicineId);
+            if (!medicine) throw new HttpError(404, 'Medicine not found.');
+            if (!medicine.isActive) throw new HttpError(409, `${medicine.name} is inactive and cannot be sold.`);
+
+            const pack = Math.max(1, Number(medicine.packSize) || 1);
+            const needed = item.bundles != null ? Number(item.bundles) * pack : Number(item.quantity);
+
+            if (!Number.isInteger(needed) || needed < 1 || needed > 100000) {
+                throw new HttpError(400, 'Quantity must be between 1 and 100,000 units.');
+            }
+
+            const deducted = await deductBatchesFefo(tx, {
+                medicineId: medicine.id,
+                unitPrice: medicine.sellingPrice,
+                needed,
+                prescriptionItemId: null,
+                start,
+                batchBalances
+            });
+
+            saleItems.push(...deducted.saleItems);
+            movements.push(...deducted.movements);
+            totalCents += deducted.totalCents;
+
+            if (deducted.missing > 0) {
+                shortages.push({
+                    medicine: medicine.name,
+                    requested: needed,
+                    available: needed - deducted.missing,
+                    missing: deducted.missing
+                });
+            }
+        }
+
+        if (shortages.length) {
+            throw new HttpError(409, 'Not enough unexpired stock to complete this sale.', {
+                details: { shortages }
+            });
+        }
+
+        const sale = await tx.pharmacySale.create({
+            data: {
+                saleNumber: newNumber('SAL'),
+                patientId: patientId || null,
+                prescriptionId: null,
+                soldById: user.id,
+                total: totalCents / 100,
+                items: { create: saleItems }
+            },
+            include: saleInclude
+        });
+
+        const movementReason = note ? `Counter sale: ${note}` : 'Counter sale';
+
+        for (const move of movements) {
+            await tx.stockMovement.create({
+                data: {
+                    itemType: 'MEDICINE_BATCH',
+                    medicineBatchId: move.batchId,
+                    type: 'DISPENSE_OUT',
+                    quantityChange: -move.quantity,
+                    balanceAfter: move.balanceAfter,
+                    referenceType: 'PharmacySale',
+                    referenceId: sale.id,
+                    reason: movementReason,
+                    createdById: user.id
+                }
+            });
+        }
+
+        return presentSale(sale);
+    }, TX_OPTIONS);
+}
+
 // First-expiry-first-out dispensing, atomic. Fails as a whole (nothing is
 // dispensed) unless allowPartial is set.
 async function dispensePrescription(id, { allowPartial }, user) {
@@ -476,45 +691,25 @@ async function dispensePrescription(id, { allowPartial }, user) {
 
         for (const item of rx.items) {
             const already = item.saleItems.reduce((sum, sale) => sum + sale.quantity, 0);
-            let needed = item.quantity - already;
+            const needed = item.quantity - already;
 
             if (needed <= 0) continue;
 
-            const batches = await tx.medicineBatch.findMany({
-                where: { medicineId: item.medicineId, quantity: { gt: 0 }, expiryDate: { gte: start } },
-                orderBy: { expiryDate: 'asc' }
+            const deducted = await deductBatchesFefo(tx, {
+                medicineId: item.medicineId,
+                unitPrice: item.medicine.sellingPrice,
+                needed,
+                prescriptionItemId: item.id,
+                start,
+                batchBalances
             });
 
-            for (const batch of batches) {
-                if (needed === 0) break;
+            saleItems.push(...deducted.saleItems);
+            movements.push(...deducted.movements);
+            totalCents += deducted.totalCents;
 
-                const available = batchBalances.has(batch.id) ? batchBalances.get(batch.id) : batch.quantity;
-                const take = Math.min(available, needed);
-
-                if (take <= 0) continue;
-
-                const changed = await tx.medicineBatch.updateMany({
-                    where: { id: batch.id, quantity: { gte: take } },
-                    data: { quantity: { decrement: take } }
-                });
-
-                if (changed.count === 0) continue; // someone else took it; try the next batch
-
-                const balanceAfter = available - take;
-                batchBalances.set(batch.id, balanceAfter);
-                needed -= take;
-                saleItems.push({
-                    batchId: batch.id,
-                    prescriptionItemId: item.id,
-                    quantity: take,
-                    unitPrice: item.medicine.sellingPrice
-                });
-                movements.push({ batchId: batch.id, quantity: take, balanceAfter });
-                totalCents += Math.round(Number(item.medicine.sellingPrice) * 100) * take;
-            }
-
-            if (needed > 0) {
-                shortages.push({ medicine: item.medicine.name, missing: needed });
+            if (deducted.missing > 0) {
+                shortages.push({ medicine: item.medicine.name, missing: deducted.missing });
             }
         }
 
@@ -570,6 +765,8 @@ module.exports = {
     updateMedicine,
     receiveStock,
     adjustStock,
+    listSales,
+    recordSale,
     listPrescriptions,
     createPrescription,
     cancelPrescription,
