@@ -483,7 +483,7 @@ export default function NurseDutyChart({ navigate }) {
         ) : wards.length === 0 && !hasFloat ? (
           <EmptyState
             title="No wards set up"
-            hint="Add wards in Admissions & Beds to organize nurse duty shifts by ward."
+            hint="Add wards in Admissions & Beds to organise nurse duty shifts by ward."
           />
         ) : (
           <>

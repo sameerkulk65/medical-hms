@@ -2359,10 +2359,29 @@ body {
     overflow: visible !important;
     background: #fff !important;
   }
-  .dashboard,
   .topbar,
   .sidebar {
     display: none !important;
+  }
+  /* The document sheet lives inside the dashboard, so the dashboard itself must stay.
+     While a document is being printed, everything that is not the sheet (or a parent
+     of it) is removed, so no blank pages are produced. */
+  html.printing-doc .dashboard :not(:has(.print-area)):not(.print-area):not(.print-area *) {
+    display: none !important;
+  }
+  html.printing-doc .dashboard,
+  html.printing-doc .main-content {
+    display: block !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  html.printing-doc .print-area {
+    position: static !important;
   }
   .hms-overlay {
     position: static !important;

@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext';
 import { useAsync, useDebounced, formatDateTime } from '../hooks';
 import { Badge, EmptyState, ErrorBanner, Field, Modal, Pagination, SearchBox, Spinner, useFeedback } from './ui';
 import { imagesToPdf } from '../utils/imagesToPdf';
+import { suggestCropBox, cropToCanvas } from '../utils/autoCrop';
 
 const MAX_BYTES = 15 * 1024 * 1024;
 const MAX_FILES = 20; // per batch
@@ -64,6 +65,98 @@ function PreviewModal({ doc, onClose }) {
   );
 }
 
+const MIN_CROP = 0.06;
+const HANDLES = [
+  { id: 'nw', x: 0, y: 0, cursor: 'nwse-resize' }, { id: 'n', x: 0.5, y: 0, cursor: 'ns-resize' }, { id: 'ne', x: 1, y: 0, cursor: 'nesw-resize' },
+  { id: 'w', x: 0, y: 0.5, cursor: 'ew-resize' }, { id: 'e', x: 1, y: 0.5, cursor: 'ew-resize' },
+  { id: 'sw', x: 0, y: 1, cursor: 'nesw-resize' }, { id: 's', x: 0.5, y: 1, cursor: 'ns-resize' }, { id: 'se', x: 1, y: 1, cursor: 'nwse-resize' }
+];
+
+// The photo with a crop frame on top. The frame can be moved by dragging inside it and resized
+// by its corners and edges. `box` is { x0, y0, x1, y1 } as fractions of the photo.
+function CropFrame({ url, box, onChange, imgRef, disabled }) {
+  const wrapRef = useRef(null);
+  const drag = useRef(null);
+
+  function begin(event, mode) {
+    if (disabled) return;
+    event.preventDefault();
+    event.stopPropagation();
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      // Capture is only a convenience; dragging still works without it.
+    }
+    drag.current = { mode, startX: event.clientX, startY: event.clientY, start: { ...box } };
+  }
+
+  function move(event) {
+    const state = drag.current;
+    const wrap = wrapRef.current;
+    if (!state || !wrap) return;
+
+    const rect = wrap.getBoundingClientRect();
+    const dx = (event.clientX - state.startX) / rect.width;
+    const dy = (event.clientY - state.startY) / rect.height;
+    const clamp = value => Math.min(1, Math.max(0, value));
+    let { x0, y0, x1, y1 } = state.start;
+
+    if (state.mode === 'move') {
+      const width = x1 - x0;
+      const height = y1 - y0;
+      x0 = Math.min(1 - width, Math.max(0, x0 + dx));
+      y0 = Math.min(1 - height, Math.max(0, y0 + dy));
+      x1 = x0 + width;
+      y1 = y0 + height;
+    } else {
+      if (state.mode.includes('w')) x0 = Math.min(x1 - MIN_CROP, clamp(x0 + dx));
+      if (state.mode.includes('e')) x1 = Math.max(x0 + MIN_CROP, clamp(x1 + dx));
+      if (state.mode.includes('n')) y0 = Math.min(y1 - MIN_CROP, clamp(y0 + dy));
+      if (state.mode.includes('s')) y1 = Math.max(y0 + MIN_CROP, clamp(y1 + dy));
+    }
+
+    onChange({ x0, y0, x1, y1 });
+  }
+
+  function end() {
+    drag.current = null;
+  }
+
+  const pct = value => `${(value * 100).toFixed(2)}%`;
+
+  return (
+    <div
+      ref={wrapRef}
+      style={{ position: 'relative', display: 'inline-block', lineHeight: 0, maxWidth: '100%', overflow: 'hidden', borderRadius: 6, touchAction: 'none', userSelect: 'none' }}
+      onPointerMove={move}
+      onPointerUp={end}
+      onPointerCancel={end}
+    >
+      <img ref={imgRef} src={url} alt="Captured photo preview" draggable={false} style={{ maxWidth: '100%', maxHeight: '56vh', display: 'block' }} />
+      <div
+        role="group"
+        aria-label="Crop frame. Drag to move, drag the corners or edges to resize."
+        onPointerDown={event => begin(event, 'move')}
+        style={{
+          position: 'absolute', left: pct(box.x0), top: pct(box.y0), width: pct(box.x1 - box.x0), height: pct(box.y1 - box.y0),
+          boxShadow: '0 0 0 9999px rgba(3, 12, 20, 0.62)', outline: '2px solid #ffffff', cursor: disabled ? 'default' : 'move'
+        }}
+      >
+        {HANDLES.map(handle => (
+          <span
+            key={handle.id}
+            onPointerDown={event => begin(event, handle.id)}
+            style={{
+              position: 'absolute', left: `${handle.x * 100}%`, top: `${handle.y * 100}%`, width: 20, height: 20, marginLeft: -10, marginTop: -10,
+              background: '#087e8b', border: '2px solid #fff', borderRadius: 4, cursor: handle.cursor, boxSizing: 'border-box'
+            }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function CameraCaptureModal({ categoryLabel, onUploadNow, onAddPage, onFallbackFile, onClose }) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
@@ -71,6 +164,7 @@ function CameraCaptureModal({ categoryLabel, onUploadNow, onAddPage, onFallbackF
   const [starting, setStarting] = useState(true);
   const [cameraError, setCameraError] = useState('');
   const [captured, setCaptured] = useState(null);
+  const photoRef = useRef(null);
   const [title, setTitle] = useState(() => `${categoryLabel || 'Patient photo'} · ${new Date().toLocaleDateString('en-IN')}`);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
@@ -83,8 +177,10 @@ function CameraCaptureModal({ categoryLabel, onUploadNow, onAddPage, onFallbackF
     if (videoRef.current) videoRef.current.srcObject = null;
   };
 
+  const hasPhoto = Boolean(captured);
+
   useEffect(() => {
-    if (captured) {
+    if (hasPhoto) {
       stopStream();
       return undefined;
     }
@@ -125,11 +221,15 @@ function CameraCaptureModal({ categoryLabel, onUploadNow, onAddPage, onFallbackF
       cancelled = true;
       stopStream();
     };
-  }, [facingMode, captured]);
+  }, [facingMode, hasPhoto]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Free the photo URL when the dialog closes.
+  const capturedRef = useRef(null);
+  capturedRef.current = captured;
   useEffect(() => () => {
-    if (captured?.url) URL.revokeObjectURL(captured.url);
-  }, [captured]);
+    const last = capturedRef.current;
+    if (last?.url) URL.revokeObjectURL(last.url);
+  }, []);
 
   function captureFrame() {
     const video = videoRef.current;
@@ -143,17 +243,42 @@ function CameraCaptureModal({ categoryLabel, onUploadNow, onAddPage, onFallbackF
     canvas.height = video.videoHeight;
     canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
 
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    let autoBox;
+    try {
+      autoBox = suggestCropBox(canvas);
+    } catch {
+      autoBox = { x0: 0, y0: 0, x1: 1, y1: 1 };
+    }
+
     canvas.toBlob(blob => {
       if (!blob) {
         setCameraError('Could not capture the photo. Please try again.');
         return;
       }
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       const file = new File([blob], `camera-photo-${stamp}.jpg`, { type: 'image/jpeg' });
-      const url = URL.createObjectURL(file);
-      setCaptured({ file, url });
+      setCaptured({ file, url: URL.createObjectURL(file), stamp, autoBox, box: autoBox });
       setUploadError('');
     }, 'image/jpeg', 0.92);
+  }
+
+  function setBox(box) {
+    setCaptured(current => (current ? { ...current, box } : current));
+  }
+
+  // The file to save: the photo cut to the crop frame (or the untouched photo when the frame covers all of it).
+  function buildFile() {
+    const { file, box, stamp } = captured;
+    const whole = box.x0 <= 0.005 && box.y0 <= 0.005 && box.x1 >= 0.995 && box.y1 >= 0.995;
+    const img = photoRef.current;
+
+    if (whole || !img || !img.naturalWidth) return Promise.resolve(file);
+
+    return new Promise(resolve => {
+      cropToCanvas(img, img.naturalWidth, img.naturalHeight, box).toBlob(blob => {
+        resolve(blob ? new File([blob], `camera-photo-${stamp}-cropped.jpg`, { type: 'image/jpeg' }) : file);
+      }, 'image/jpeg', 0.92);
+    });
   }
 
   function retake() {
@@ -162,12 +287,23 @@ function CameraCaptureModal({ categoryLabel, onUploadNow, onAddPage, onFallbackF
     setUploadError('');
   }
 
+  async function addToScan() {
+    setUploading(true);
+    try {
+      onAddPage(await buildFile());
+      onClose();
+    } catch (err) {
+      setUploadError(describeError(err));
+      setUploading(false);
+    }
+  }
+
   async function uploadDirect() {
     if (!captured?.file) return;
     setUploading(true);
     setUploadError('');
     try {
-      await onUploadNow(captured.file, title.trim());
+      await onUploadNow(await buildFile(), title.trim());
     } catch (err) {
       setUploadError(describeError(err));
       setUploading(false);
@@ -213,17 +349,24 @@ function CameraCaptureModal({ categoryLabel, onUploadNow, onAddPage, onFallbackF
       ) : (
         <>
           <div style={{ background: '#07131d', borderRadius: 10, overflow: 'hidden', padding: 8, textAlign: 'center' }}>
-            <img src={captured.url} alt="Captured photo preview" style={{ maxWidth: '100%', maxHeight: '56vh', borderRadius: 6 }} />
+            <CropFrame url={captured.url} box={captured.box} onChange={setBox} imgRef={photoRef} disabled={uploading} />
           </div>
+          <p className="hms-muted" style={{ margin: '8px 0 0', fontSize: 13 }}>
+            The frame starts on the page found automatically. Drag it to move, or drag a corner or edge to resize it.
+          </p>
           <div style={{ marginTop: 12 }}>
             <Field label="Document name">
               <input value={title} maxLength={150} onChange={event => setTitle(event.target.value)} disabled={uploading} />
             </Field>
           </div>
           <div className="hms-modal-actions" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-            <button type="button" className="hms-btn ghost" disabled={uploading} onClick={retake}>Retake</button>
             <div className="hms-inline-form">
-              <button type="button" className="hms-btn ghost" disabled={uploading} onClick={() => { onAddPage(captured.file); onClose(); }}>
+              <button type="button" className="hms-btn ghost" disabled={uploading} onClick={retake}>Retake</button>
+              <button type="button" className="hms-btn ghost" disabled={uploading} onClick={() => setBox(captured.autoBox)}>Auto-detect page</button>
+              <button type="button" className="hms-btn ghost" disabled={uploading} onClick={() => setBox({ x0: 0, y0: 0, x1: 1, y1: 1 })}>Use full photo</button>
+            </div>
+            <div className="hms-inline-form">
+              <button type="button" className="hms-btn ghost" disabled={uploading} onClick={addToScan}>
                 Add to multi-page scan
               </button>
               <button type="button" className="hms-btn primary" disabled={uploading} onClick={uploadDirect}>

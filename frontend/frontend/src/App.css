@@ -2511,3 +2511,288 @@ body {
     padding-right: 54px;
   }
 }
+
+/* Sidebar brand (logo above name) and bottom action icons */
+.sidebar-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  text-align: center;
+}
+
+.sidebar-logo {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #ffffff;
+  box-shadow: 0 4px 14px rgba(7, 59, 85, 0.25);
+}
+
+.sidebar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin: 18px 0 4px;
+}
+
+.sidebar-actions .sidebar-icon-btn {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  cursor: pointer;
+  transition: background-color 0.2s ease, transform 0.2s ease;
+}
+
+.sidebar-actions .sidebar-icon-btn:hover {
+  background: #087e8b;
+  transform: scale(1.06);
+}
+
+.sidebar-actions .sidebar-icon-btn:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 3px;
+}
+
+
+/* =========================================================
+   FINAL OVERRIDES: compact menu, topbar icon buttons, standard screen
+========================================================= */
+html {
+  font-size: 16px;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+html, body, #root {
+  min-height: 100%;
+}
+
+body {
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+.dashboard {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.sidebar {
+  width: 240px;
+  flex: 0 0 240px;
+  height: 100vh;
+  height: 100dvh;
+  padding: 18px 12px;
+  display: flex;
+  flex-direction: column;
+}
+
+.main-content {
+  width: calc(100% - 240px);
+  max-width: 100%;
+  padding: 20px 24px 28px;
+}
+
+/* Tighter menu spacing */
+.sidebar-brand-row { margin-bottom: 12px; }
+.sidebar-label { margin: 0 0 6px; }
+.sidebar nav { gap: 0; }
+.sidebar .menu {
+  margin: 0;
+  min-height: 36px;
+  padding: 7px 12px;
+}
+.sidebar .menu-group { gap: 0; }
+.sidebar .menu.menu-sub { min-height: 32px; padding: 6px 12px; }
+
+/* Topbar icon buttons beside the account pill */
+.topbar-actions { gap: 10px; }
+
+.topbar-icon-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.topbar-icon-btn {
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid #d3dde8;
+  background: #ffffff;
+  color: #073b55;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.topbar-icon-btn:hover {
+  background: #e8f4f6;
+  border-color: #087e8b;
+  color: #087e8b;
+}
+
+.topbar-signout-btn:hover {
+  background: #fdecec;
+  border-color: #d64545;
+  color: #c0392b;
+}
+
+.topbar-icon-btn:focus-visible {
+  outline: 2px solid #087e8b;
+  outline-offset: 2px;
+}
+
+.dashboard.theme-dark .topbar-icon-btn {
+  background: #16283a;
+  border-color: #2a4054;
+  color: #e6eef5;
+}
+
+.dashboard.theme-dark .topbar-icon-btn:hover {
+  background: #1d3448;
+  border-color: #21c5bf;
+  color: #21c5bf;
+}
+
+.dashboard.theme-dark .topbar-signout-btn:hover {
+  background: #3a1d22;
+  border-color: #e06666;
+  color: #ff8a8a;
+}
+
+@media (max-width: 960px) {
+  .sidebar {
+    width: 260px;
+    flex-basis: auto;
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  .main-content {
+    width: 100%;
+    padding: 16px;
+  }
+}
+
+@media (max-width: 600px) {
+  .topbar-actions { flex-wrap: wrap; }
+  .topbar-icon-btn { width: 38px; height: 38px; }
+}
+
+/* Row action buttons wrap instead of being clipped on narrower screens */
+.hms-table td.actions {
+  white-space: normal;
+}
+
+.hms-table td.actions .hms-btn {
+  margin: 2px 4px 2px 0;
+}
+
+/* =========================================================
+   LOGIN PAGE: standard screen fit (no page scrolling on laptops/desktops)
+========================================================= */
+.login-page {
+  min-height: 100vh;
+  min-height: 100dvh;
+  width: 100%;
+  overflow-x: hidden;
+}
+
+.login-page .login-brand {
+  flex: 0 0 44%;
+  width: 44%;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: clamp(20px, 4vh, 48px) clamp(24px, 3.5vw, 56px);
+  justify-content: space-between;
+  gap: clamp(8px, 2vh, 24px);
+}
+
+.login-page .login-brand .login-brand-header h1 {
+  font-size: clamp(30px, 5.2vh, 44px);
+}
+
+.login-page .login-brand .brand-message h2 {
+  font-size: clamp(24px, 4.2vh, 38px);
+  line-height: 1.2;
+  margin: 0 0 10px;
+}
+
+.login-page .login-brand .brand-message p {
+  font-size: clamp(13px, 1.8vh, 16px);
+  margin: 0;
+}
+
+.login-page .login-brand .login-hospital-logo {
+  width: clamp(88px, 15vh, 140px);
+  height: clamp(88px, 15vh, 140px);
+}
+
+.login-page .login-section {
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: clamp(16px, 3vh, 35px) clamp(16px, 3vw, 35px);
+}
+
+.login-page .login-form {
+  max-width: 440px;
+}
+
+/* Tablets and phones: single column, brand banner on top */
+@media (max-width: 900px) {
+  .login-page {
+    flex-direction: column;
+  }
+
+  .login-page .login-brand {
+    flex: 0 0 auto;
+    width: 100%;
+    min-height: 0;
+    padding: 20px 20px 16px;
+  }
+
+  .login-page .login-section {
+    min-height: 0;
+    flex: 1 1 auto;
+    align-items: start;
+    padding: 20px 16px 28px;
+  }
+}
+
+/* Compact brand banner on tablets and phones so the sign-in form is visible immediately */
+@media (max-width: 900px) {
+  .login-page .login-brand .brand-message {
+    display: none;
+  }
+
+  .login-page .login-brand .login-hospital-logo {
+    width: 84px;
+    height: 84px;
+  }
+
+  .login-page .login-brand .login-brand-header h1 {
+    font-size: 28px;
+  }
+
+  .login-page .login-brand {
+    gap: 10px;
+  }
+}
