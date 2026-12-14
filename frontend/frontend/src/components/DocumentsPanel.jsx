@@ -17,7 +17,7 @@ const UPLOAD_KEYS = ['reports:upload', 'admissions:create', 'discharge:write', '
 
 export const formatBytes = bytes => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 
-function download(blob, name) {
+export function download(blob, name) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
 
@@ -29,7 +29,7 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function PreviewModal({ doc, onClose }) {
+export function PreviewModal({ doc, onClose }) {
   const [state, setState] = useState({ url: null, error: null });
 
   useEffect(() => {

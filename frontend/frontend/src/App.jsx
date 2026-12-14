@@ -16,6 +16,7 @@ const Billing = lazy(() => import('./pages/Billing'));
 const Admissions = lazy(() => import('./pages/Admissions'));
 const Discharges = lazy(() => import('./pages/Discharges'));
 const Insurance = lazy(() => import('./pages/Insurance'));
+const Documents = lazy(() => import('./pages/Documents'));
 const AuditLog = lazy(() => import('./pages/AuditLog'));
 const Sessions = lazy(() => import('./pages/Sessions'));
 
@@ -130,6 +131,8 @@ function Shell() {
     page = <Discharges />;
   } else if (route === 'insurance') {
     page = <Insurance />;
+  } else if (route === 'documents') {
+    page = <Documents navigate={navigate} />;
   } else if (route === 'audit') {
     page = <AuditLog />;
   } else if (route === 'sessions') {

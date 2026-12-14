@@ -1,4 +1,4 @@
-# Medicare HMS - Release QA Report (partial)
+﻿# Medicare HMS - Release QA Report (partial)
 
 Status: NOT FULLY VERIFIED. See "Not verified" below before releasing.
 
@@ -58,8 +58,16 @@ All user-facing strings in `frontend/frontend/src` and `backend/src` were extrac
 - Performance with 1,200 added patients: patient list, search and filtered search answered in 14-22 ms; the Patients page rendered in about 200 ms (paginated).
 - Re-run after all changes: syntax check 117 files 0 failed; backend tests 349/349; frontend build succeeds.
 
+
+## Document Library (new feature)
+- New page **More > Document Library** (`GET /api/documents/library`): every current document the signed-in user may read, across all patients, with search (patient name, patient ID, title, file name), a type filter, View (preview) and Download. Access uses the same per-category and assigned-patient rules as a patient's own Documents tab; removed documents and replaced older versions are not listed.
+- Tests: `backend/test/document-library.test.js` (3 tests: list/search/filter, no-access role and anonymous refused, removed and old versions hidden). Backend suite 352/352.
+- Browser check (isolated database, 3 uploaded PDFs): list, search by name and part of patient ID, type filter, empty state, PDF preview, no page overflow at 1366 and 390 px.
+- Not tested: other roles in the UI; a large library (pagination is 20 per page).
+
 ## Still not verified
 - Printing was verified by applying the print stylesheet on screen; no physical printer or browser print preview was used, so page breaks on multi-page documents are untested. Only the invoice sheet was rendered; the receipt, prescription, lab report and discharge summary use the same sheet component and the same rules.
 - Photo crop: the automatic crop alone proved unreliable on real rooms (wall, window, hand in frame). Replaced with an automatic first guess plus a manual crop frame (`CropFrame` in `DocumentsPanel.jsx`, detection in `utils/autoCrop.js`): drag to move, drag corners or edges to resize, "Auto-detect page" and "Use full photo" buttons. Tested in the real Take photo dialog with a simulated camera on two real photos: all 8 handles, moving, and edge limits work; an uploaded crop came out exactly the frame size (689x503 for a 67% x 87% frame). Mouse dragging with a real pointer and live camera hardware were not tested here.
 - Walking every sidebar and page as each non-admin role in the browser was done for Receptionist only (the other roles were checked through the API).
 - Memory-leak and long-session checks.
+

@@ -12,6 +12,7 @@ import {
   Wallet,
   ShieldCheck,
   ClipboardList,
+  FolderOpen,
   Monitor,
     Sun,
   Moon,
@@ -67,6 +68,7 @@ export const NAV_ITEMS = [
   { path: 'laboratory', label: 'Laboratory', title: 'Laboratory', permission: 'lab:read' },
   { path: 'billing', label: 'Billing', title: 'Billing & Payments', permission: 'billing:read' },
   { path: 'insurance', label: 'Insurance Management', title: 'Insurance Management', permission: 'insurance:read' },
+  { path: 'documents', label: 'Document Library', title: 'Document Library', permission: 'reports:read' },
   { path: 'audit', label: 'Audit Log', title: 'Audit Log', permission: 'audit:read' },
   { path: 'sessions', label: 'My Sessions', title: 'My Sessions', permission: null }
 ];
@@ -84,6 +86,7 @@ const ICONS = {
   laboratory: FlaskConical,
   billing: Wallet,
   insurance: ShieldCheck,
+  documents: FolderOpen,
   audit: ClipboardList,
   sessions: Monitor
 };
@@ -130,11 +133,12 @@ const NAV_GROUPS = [
     label: 'More',
     icon: MoreHorizontal,
     forceDropdown: true,
-    paths: ['laboratory', 'insurance', 'billing', 'audit', 'sessions'],
+    paths: ['laboratory', 'insurance', 'billing', 'documents', 'audit', 'sessions'],
     childLabels: {
       laboratory: 'Laboratory',
       insurance: 'Insurance',
       billing: 'Finance',
+      documents: 'Document Library',
       audit: 'Audit Log',
       sessions: 'My Sessions'
     }

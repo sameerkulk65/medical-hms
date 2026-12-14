@@ -72,6 +72,18 @@ router.delete('/categories/:key', requireCategoryManager, preventReadOnlyWrites,
     res.json({ success: true, message: 'Document category removed.', data: result });
 });
 
+// All patients' documents in one searchable list (only what the caller may read).
+router.get('/library', async (req, res) => {
+    const query = parse(paging.extend({
+        category: z.string().trim().min(1).max(80).optional(),
+        search: z.string().trim().max(100).optional()
+    }), req.query);
+    const { data, total } = await service.listLibrary(req.user, query);
+
+    audit(req, 'DOCUMENT_LIST', 'library', 'Document library viewed');
+    res.json({ success: true, data, pagination: pageMeta(total, query) });
+});
+
 // Counts per record type (registration forms, prescriptions, lab reports...) for the checklist.
 router.get('/patient/:patientId/summary', async (req, res) => {
     const data = await service.summaryForPatient(req.user, req.params.patientId);

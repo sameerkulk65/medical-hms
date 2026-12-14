@@ -726,6 +726,73 @@ async function listForPatient(user, patientId, { category, categories, search, s
     return { data: rows.map(row => present(row, categoriesByKey)), total };
 }
 
+// Library across all patients: every current document the caller may read, newest first. Access is decided per
+// category exactly as for a single patient (all patients, or only assigned patients for that category).
+async function listLibrary(user, { category, search, page, limit }) {
+    const grants = CATEGORIES.map(item => ({ item, grant: findGrant(user, item, 'read') })).filter(entry => entry.grant);
+
+    if (grants.length === 0) {
+        throw new HttpError(403, 'You do not have permission to view documents.');
+    }
+
+    const everyone = grants.filter(entry => entry.grant.scope === 'ALL').map(entry => entry.item);
+    const assigned = grants.filter(entry => entry.grant.scope === 'ASSIGNED').map(entry => entry.item);
+    const access = [];
+
+    if (everyone.length) access.push({ document: { category: { in: everyone } } });
+    if (assigned.length) access.push({ document: { category: { in: assigned } }, patient: patientScopeFilter(user, 'ASSIGNED') });
+
+    const and = [{ OR: access.length ? access : [{ id: '' }] }, { supersededAt: null }, { document: { status: 'AVAILABLE' } }];
+
+    if (category) {
+        const rule = await resolveCategoryRule(category, { allowInactive: true });
+
+        if (!rule) throw new HttpError(400, 'Unknown document category.');
+
+        if (rule.isCustom) {
+            and.push({ customCategoryKey: rule.key }, { document: { category: rule.baseCategory } });
+        } else {
+            and.push({ document: { category: rule.key } });
+            if (hasDynamicCategoryStore()) and.push({ customCategoryKey: null });
+        }
+    }
+
+    if (search) {
+        and.push({
+            OR: [
+                { title: { contains: search } },
+                { description: { contains: search } },
+                { document: { fileName: { contains: search } } },
+                { patient: { firstName: { contains: search } } },
+                { patient: { lastName: { contains: search } } },
+                { patient: { uhid: { contains: search } } }
+            ]
+        });
+    }
+
+    const where = { AND: and };
+    const [total, rows, categoriesByKey] = await Promise.all([
+        prisma.patientDocument.count({ where }),
+        prisma.patientDocument.findMany({
+            where,
+            include: { ...documentInclude, patient: { select: { firstName: true, lastName: true, uhid: true } } },
+            orderBy: { createdAt: 'desc' },
+            skip: (page - 1) * limit,
+            take: limit
+        }),
+        getCategoryMap()
+    ]);
+
+    return {
+        data: rows.map(row => ({
+            ...present(row, categoriesByKey),
+            patientName: `${row.patient.firstName} ${row.patient.lastName}`.trim(),
+            patientUhid: row.patient.uhid
+        })),
+        total
+    };
+}
+
 async function upload(user, patientId, meta, file, req) {
     const rule = await resolveCategoryRule(meta.category);
 
@@ -1024,6 +1091,7 @@ module.exports = {
     RECORD_TYPES,
     summaryForPatient,
     listForPatient,
+    listLibrary,
     upload,
     getDetail,
     openFile,
