@@ -1,5 +1,6 @@
 const prisma = require('../../config/database');
 const { getHospitalTimeZone, hospitalToday, dayRangeInTimeZone } = require('../../utils/time');
+const followUpWindow = require('../appointments/followup-window');
 
 const LOOKBACK_DAYS = 30;
 const DAY_MS = 86400000;
@@ -223,6 +224,18 @@ async function getPatientFollowUps(user, { days = 14, doctorId = null } = {}) {
             specialization: ds.dischargingDoctor?.specialization || null,
             note: ds.followUpInstructions || ds.finalDiagnosis || null
         });
+    }
+
+    // Free follow-up period: how many free days the patient has left with this doctor, and whether the
+    // follow-up date still falls inside it. After the period ends, the next visit is charged again.
+    const windows = await followUpWindow.windowsForPairs(items.map(item => ({ patientId: item.patient?.id, doctorId: item.doctorId })), todayStr).catch(() => new Map());
+
+    for (const item of items) {
+        const window = windows.get(`${item.patient?.id}|${item.doctorId}`);
+
+        item.freeWindow = window
+            ? { ...window, freeOnDueDate: window.status !== 'NONE' && item.followUpDate <= window.endsOn }
+            : null;
     }
 
     items.sort((a, b) => {

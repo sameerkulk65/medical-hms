@@ -65,9 +65,18 @@ All user-facing strings in `frontend/frontend/src` and `backend/src` were extrac
 - Browser check (isolated database, 3 uploaded PDFs): list, search by name and part of patient ID, type filter, empty state, PDF preview, no page overflow at 1366 and 390 px.
 - Not tested: other roles in the UI; a large library (pagination is 20 per page).
 
+
+## Free follow-up period and head-only revenue (new)
+- **Free follow-up period:** a paid consultation with a doctor starts a window (30 days by default). Visits to the same doctor inside it are suggested at 0 on the invoice ("Free follow-up ... within 30 days of the visit on <date>"); the first visit after the window is charged again and starts a new window. Only visits that really happened (checked in, in consultation, completed) count; cancelled, no-show and scheduled visits do not. The head sets the number of days (1 to 365) in the follow-up screens; other roles see it read-only. Needs one new database migration (`20261214100000_followup_free_days`, adds a column with default 30).
+- **Countdown:** each follow-up row (Dashboard follow-up chart and Doctors > Patient follow-ups) shows "Free · N days left", "Free period over - fee applies" or "Fee applies".
+- **Revenue only for the head (Super Admin and Hospital Admin):** the server no longer sends revenue totals to anyone else. Hidden: Billing (total revenue, billed, collected, outstanding, collected today), Dashboard "Collected Today", Pharmacy "revenue today", Laboratory "revenue today". Receptionist, Accountant, Pharmacist and Lab Technician still see invoice and sale counts and individual invoices and sales. The head signs in on the Administrator page.
+- Tests: `backend/test/followup-free-and-revenue.test.js` (7 tests). Three older tests were updated, none weakened: the migration count (7 to 8) and two tests that now check revenue as the head and assert that a pharmacist gets none. Backend suite 359/359.
+- Browser check (isolated database): head sees the countdown and can change the days (list refreshes); receptionist sees no revenue totals and a read-only period.
+- Not enforced by the server: a billing user can still type a fee on a free follow-up line by hand. A ₹0-only invoice is refused by the existing rule (an invoice needs one chargeable line), so a free follow-up needs no invoice of its own.
 ## Still not verified
 - Printing was verified by applying the print stylesheet on screen; no physical printer or browser print preview was used, so page breaks on multi-page documents are untested. Only the invoice sheet was rendered; the receipt, prescription, lab report and discharge summary use the same sheet component and the same rules.
 - Photo crop: the automatic crop alone proved unreliable on real rooms (wall, window, hand in frame). Replaced with an automatic first guess plus a manual crop frame (`CropFrame` in `DocumentsPanel.jsx`, detection in `utils/autoCrop.js`): drag to move, drag corners or edges to resize, "Auto-detect page" and "Use full photo" buttons. Tested in the real Take photo dialog with a simulated camera on two real photos: all 8 handles, moving, and edge limits work; an uploaded crop came out exactly the frame size (689x503 for a 67% x 87% frame). Mouse dragging with a real pointer and live camera hardware were not tested here.
 - Walking every sidebar and page as each non-admin role in the browser was done for Receptionist only (the other roles were checked through the API).
 - Memory-leak and long-session checks.
+
 

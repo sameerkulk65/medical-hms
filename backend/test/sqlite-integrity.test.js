@@ -146,7 +146,8 @@ const EXPECTED_MIGRATIONS = [
     '20261201141500_document_versions',
     '20261210120000_critical_whatsapp',
     '20261210150000_dynamic_document_categories',
-    '20261211113500_medicine_pack_bundles'
+    '20261211113500_medicine_pack_bundles',
+    '20261214100000_followup_free_days'
 ];
 
 test('the server start-up check lists exactly the protections this test expects', () => {
@@ -157,7 +158,7 @@ test('the server start-up check lists exactly the protections this test expects'
     assert.deepEqual([...integrity.CHECK_CONSTRAINTS].sort(), [...EXPECTED_CHECKS].sort());
 });
 
-test('migrations: all seven apply to an empty database and leave nothing pending', async () => {
+test('migrations: all of them apply to an empty database and leave nothing pending', async () => {
     for (const migration of EXPECTED_MIGRATIONS) {
         assert.match(db.deployed, new RegExp(migration));
     }

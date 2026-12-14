@@ -41,7 +41,7 @@ test('db:check reports a healthy database as all clear and does not change the f
         .length;
     const result = tool('check-database.js', [], db.url);
 
-    assert.equal(migrationsOnDisk, 7);
+    assert.equal(migrationsOnDisk, 8);
     assert.equal(result.code, 0, result.out);
     assert.match(result.out, /SQLite integrity check: ok/);
     assert.match(result.out, new RegExp(`Migrations applied: ${migrationsOnDisk}, none pending`));

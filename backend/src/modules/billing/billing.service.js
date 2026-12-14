@@ -1,4 +1,6 @@
 const prisma = require('../../config/database');
+const followUpWindow = require('../appointments/followup-window');
+const { canSeeRevenue } = require('../../utils/revenue-access');
 const { HttpError } = require('../../utils/http-error');
 const { newNumber } = require('../../utils/numbers');
 const { toCents, fromCents } = require('../../utils/parse');
@@ -198,14 +200,26 @@ async function billableItems(patientId) {
         })
     ]);
 
+    // A visit inside the free follow-up period of an earlier paid consultation with the same doctor costs nothing.
+    const windows = await followUpWindow.classifyAppointments(patientId, appointments.map(item => item.id));
+
     return {
-        appointments: appointments.map(item => ({
-            appointmentId: item.id,
-            category: 'CONSULTATION',
-            description: `Consultation with Dr. ${item.doctor.employee.firstName} ${item.doctor.employee.lastName} (${item.appointmentNumber})`,
-            quantity: 1,
-            unitPrice: item.doctor.consultationFee
-        })),
+        appointments: appointments.map(item => {
+            const window = windows.get(item.id);
+            const free = Boolean(window?.free);
+            const doctor = `Dr. ${item.doctor.employee.firstName} ${item.doctor.employee.lastName}`;
+
+            return {
+                appointmentId: item.id,
+                category: 'CONSULTATION',
+                description: free
+                    ? `Free follow-up with ${doctor} (${item.appointmentNumber}), within ${window.freeDays} days of the visit on ${window.startedOn}`
+                    : `Consultation with ${doctor} (${item.appointmentNumber})`,
+                quantity: 1,
+                unitPrice: free ? 0 : item.doctor.consultationFee,
+                freeFollowUp: free
+            };
+        }),
         labTests: labItems.map(item => ({
             labOrderItemId: item.id,
             category: 'LABORATORY',
@@ -383,7 +397,7 @@ async function cancelInvoice(id, reason) {
     }, TX_OPTIONS);
 }
 
-async function summary() {
+async function summary(user) {
     const [byStatus, today, revenue] = await Promise.all([
         prisma.invoice.groupBy({
             by: ['status'],
@@ -410,15 +424,19 @@ async function summary() {
 
     const invoiceCount = Object.values(counts).reduce((sum, value) => sum + value, 0);
 
+    // Money totals are for the hospital head only; everyone else gets the invoice counts.
+    const showMoney = canSeeRevenue(user);
+
     return {
         totalInvoices: invoiceCount,
         paidInvoices: counts.PAID || 0,
         pendingInvoices: (counts.ISSUED || 0) + (counts.PARTIALLY_PAID || 0),
-        totalRevenue: Number(revenue._sum.amount || 0),
-        billed: fromCents(billed),
-        collected: fromCents(collected),
-        outstanding: fromCents(billed - collected),
-        collectedToday: Number(today._sum.amount || 0),
+        totalRevenue: showMoney ? Number(revenue._sum.amount || 0) : null,
+        billed: showMoney ? fromCents(billed) : null,
+        collected: showMoney ? fromCents(collected) : null,
+        outstanding: showMoney ? fromCents(billed - collected) : null,
+        collectedToday: showMoney ? Number(today._sum.amount || 0) : null,
+        revenueVisible: showMoney,
         counts: {
             DRAFT: counts.DRAFT || 0,
             ISSUED: counts.ISSUED || 0,

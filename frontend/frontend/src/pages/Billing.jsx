@@ -351,10 +351,11 @@ export default function Billing() {
       />
 
       <div className="hms-stats">
-        <StatCard label="Total invoices" value={summary.data?.totalInvoices ?? 0} hint={`${formatMoney(summary.data?.billed)} billed`} loading={summary.loading && !summary.data} />
+        <StatCard label="Total invoices" value={summary.data?.totalInvoices ?? 0} hint={summary.data?.revenueVisible ? `${formatMoney(summary.data?.billed)} billed` : undefined} loading={summary.loading && !summary.data} />
         <StatCard label="Paid invoices" value={summary.data?.paidInvoices ?? 0} tone="success" loading={summary.loading && !summary.data} />
-        <StatCard label="Pending payments" value={summary.data?.pendingInvoices ?? 0} hint={`${formatMoney(summary.data?.outstanding)} outstanding`} tone={summary.data?.pendingInvoices ? 'warning' : 'success'} loading={summary.loading && !summary.data} />
-        <StatCard label="Total revenue" value={formatMoney(summary.data?.totalRevenue)} hint={`${formatMoney(summary.data?.collectedToday)} today`} tone="success" loading={summary.loading && !summary.data} />
+        <StatCard label="Pending payments" value={summary.data?.pendingInvoices ?? 0} hint={summary.data?.revenueVisible ? `${formatMoney(summary.data?.outstanding)} outstanding` : undefined} tone={summary.data?.pendingInvoices ? 'warning' : 'success'} loading={summary.loading && !summary.data} />
+        {/* Revenue totals come from the server only for the hospital head. */}
+        {summary.data?.revenueVisible && <StatCard label="Total revenue" value={formatMoney(summary.data?.totalRevenue)} hint={`${formatMoney(summary.data?.collectedToday)} today`} tone="success" loading={summary.loading && !summary.data} />}
       </div>
 
       <Panel flush>

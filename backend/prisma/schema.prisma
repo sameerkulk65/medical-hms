@@ -173,6 +173,7 @@ model HospitalSettings {
   lowStockMin    Int       @default(200)
   goodStockMin   Int       @default(500)
   expiryWarnDays Int       @default(60)
+  followUpFreeDays Int     @default(30)
   updatedAt      DateTime  @updatedAt
   logoDoc        Document? @relation("HospitalLogo", fields: [logoDocId], references: [id], onDelete: Restrict)
 

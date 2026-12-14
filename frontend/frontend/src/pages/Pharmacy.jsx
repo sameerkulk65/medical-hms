@@ -802,7 +802,7 @@ function MedicinesTab({ summary, onSummaryChanged }) {
         <StatCard label="Out of stock" value={summary.data?.outOfStock ?? 0} tone={summary.data?.outOfStock ? 'danger' : 'success'} loading={summary.loading && !summary.data} />
         <StatCard label="Expiring within 60 days" value={summary.data?.nearExpiryMedicines ?? 0} hint={`${summary.data?.nearExpiryUnits ?? 0} units · ${summary.data?.expiredUnits ?? 0} already expired`} tone={summary.data?.nearExpiryMedicines ? 'warning' : 'success'} loading={summary.loading && !summary.data} />
         <StatCard label="Stock sold today" value={`${summary.data?.unitsSoldToday ?? 0} units`} hint={`${summary.data?.salesTodayCount ?? 0} ${summary.data?.salesTodayCount === 1 ? 'sale' : 'sales'} dispensed today`} loading={summary.loading && !summary.data} />
-        <StatCard label="Pharmacy revenue today" value={formatMoney(summary.data?.revenueToday ?? 0)} tone="success" loading={summary.loading && !summary.data} />
+        {summary.data?.revenueToday != null && <StatCard label="Pharmacy revenue today" value={formatMoney(summary.data?.revenueToday ?? 0)} tone="success" loading={summary.loading && !summary.data} />}
       </div>
 
       <Panel flush>
@@ -1139,7 +1139,7 @@ function PrescriptionsTab({ summary, onSummaryChanged }) {
     <>
       <div className="hms-stats">
         <StatCard label="Stock sold today" value={`${summary.data?.unitsSoldToday ?? 0} units`} hint={`${summary.data?.salesTodayCount ?? 0} ${summary.data?.salesTodayCount === 1 ? 'sale' : 'sales'} dispensed today`} loading={summary.loading && !summary.data} />
-        <StatCard label="Pharmacy revenue today" value={formatMoney(summary.data?.revenueToday ?? 0)} tone="success" loading={summary.loading && !summary.data} />
+        {summary.data?.revenueToday != null && <StatCard label="Pharmacy revenue today" value={formatMoney(summary.data?.revenueToday ?? 0)} tone="success" loading={summary.loading && !summary.data} />}
       </div>
 
       <Panel flush>
@@ -1209,7 +1209,7 @@ function SalesTab({ summary, onSummaryChanged }) {
     <>
       <div className="hms-stats">
         <StatCard label="Stock sold today" value={`${summary.data?.unitsSoldToday ?? 0} units`} hint={`${summary.data?.salesTodayCount ?? 0} ${summary.data?.salesTodayCount === 1 ? 'sale' : 'sales'} dispensed today`} loading={summary.loading && !summary.data} />
-        <StatCard label="Pharmacy revenue today" value={formatMoney(summary.data?.revenueToday ?? 0)} tone="success" loading={summary.loading && !summary.data} />
+        {summary.data?.revenueToday != null && <StatCard label="Pharmacy revenue today" value={formatMoney(summary.data?.revenueToday ?? 0)} tone="success" loading={summary.loading && !summary.data} />}
       </div>
 
       <Panel flush>

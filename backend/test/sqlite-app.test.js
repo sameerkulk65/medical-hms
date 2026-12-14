@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { startRealApp, uniq } = require('./sqlite-app-helper');
 
-const EXPECTED_MIGRATION_COUNT = 7;
+const EXPECTED_MIGRATION_COUNT = 8;
 
 let app;
 

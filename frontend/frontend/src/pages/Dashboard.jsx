@@ -198,7 +198,7 @@ export default function Dashboard({ navigate }) {
           />
         )}
 
-        {billing.data && (
+        {billing.data?.collectedToday != null && (
           <StatCard
             label="Collected Today"
             value={formatMoney(billing.data.collectedToday)}

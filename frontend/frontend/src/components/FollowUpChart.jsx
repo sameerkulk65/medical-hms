@@ -3,6 +3,7 @@ import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useAsync, formatDate, fullName } from '../hooks';
 import { Badge, EmptyState, ErrorBanner, Panel, Spinner } from './ui';
+import { FreePeriod, FreePeriodSetting } from './FreeFollowUp';
 
 const BUCKET_TONE = {
   OVERDUE: 'CRITICAL',
@@ -196,6 +197,7 @@ export default function FollowUpChart({ navigate }) {
             </div>
 
             <div className="followup-queue-box">
+              <FreePeriodSetting onSaved={state.reload} />
               <div className="followup-subhead">
                 <strong>Patient Follow-Up Schedule</strong>
                 <small className="hms-muted">{filteredItems.length} record{filteredItems.length === 1 ? '' : 's'}</small>
@@ -211,6 +213,7 @@ export default function FollowUpChart({ navigate }) {
                         <th>Doctor</th>
                         <th>Date</th>
                         <th>Status</th>
+                        <th>Free follow-up</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -226,6 +229,7 @@ export default function FollowUpChart({ navigate }) {
                           <td>{item.doctorName}</td>
                           <td>{formatDate(item.followUpDate)}</td>
                           <td><Badge value={BUCKET_TONE[item.bucket]} label={BUCKET_LABEL[item.bucket]} /></td>
+                          <td><FreePeriod window={item.freeWindow} /></td>
                         </tr>
                       ))}
                     </tbody>

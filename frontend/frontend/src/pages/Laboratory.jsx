@@ -493,7 +493,7 @@ function OrdersTab({ reportsOnly = false }) {
           <StatCard label="Pending orders" value={summary.data?.pendingOrders ?? 0} hint={`${summary.data?.ordered ?? 0} awaiting sample · ${summary.data?.inProcessing ?? 0} processing`} tone={summary.data?.pendingOrders ? 'warning' : 'success'} loading={summary.loading && !summary.data} />
           <StatCard label="Completed orders" value={summary.data?.completed ?? 0} tone="success" loading={summary.loading && !summary.data} />
           <StatCard label="Verified reports" value={summary.data?.verifiedReports ?? 0} tone="success" loading={summary.loading && !summary.data} />
-          {canSeeBilling && (
+          {canSeeBilling && summary.data?.revenueToday != null && (
             <StatCard
               label="Lab revenue today"
               value={formatMoney(summary.data?.revenueToday)}

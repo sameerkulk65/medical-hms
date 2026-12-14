@@ -802,7 +802,7 @@ test('laboratory: summary calculates today lab revenue and order items can gener
         }
     };
 
-    const { server, call } = await boot(makeUser('LAB_TECHNICIAN', [['lab:read'], ['lab:process']]), fake);
+    const { server, call } = await boot(makeUser('HOSPITAL_ADMIN', [['lab:read'], ['lab:process']]), fake); // revenue totals are for the hospital head only
 
     try {
         const beforeSummary = await (await call('GET', '/lab/summary')).json();

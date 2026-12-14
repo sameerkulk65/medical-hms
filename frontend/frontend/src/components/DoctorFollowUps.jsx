@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api } from '../api/client';
 import { useAsync, formatDate, fullName } from '../hooks';
 import { Badge, EmptyState, ErrorBanner, Panel, SearchBox, Spinner, StatCard } from './ui';
+import { FreePeriod, FreePeriodSetting } from './FreeFollowUp';
 
 const BUCKET_TONE = {
   OVERDUE: 'CRITICAL',
@@ -58,6 +59,7 @@ export default function DoctorFollowUps({ navigate }) {
       </div>
 
       <Panel>
+        <FreePeriodSetting onSaved={state.reload} />
         <div className="hms-toolbar">
           <SearchBox value={search} onChange={setSearch} placeholder="Search patient name, UHID, phone or note" />
           <select className="hms-input" style={{ width: 'auto' }} value={doctorId} onChange={event => setDoctorId(event.target.value)} aria-label="Filter by doctor">
@@ -125,6 +127,7 @@ export default function DoctorFollowUps({ navigate }) {
                       <th>Follow-up date</th>
                       <th>Source</th>
                       <th>Status</th>
+                      <th>Free follow-up</th>
                       <th>Clinical note / Reason</th>
                       <th />
                     </tr>
@@ -151,6 +154,7 @@ export default function DoctorFollowUps({ navigate }) {
                           {item.reference && <><br /><small className="hms-muted">{item.reference}</small></>}
                         </td>
                         <td><Badge value={BUCKET_TONE[item.bucket]} label={BUCKET_LABEL[item.bucket]} /></td>
+                        <td><FreePeriod window={item.freeWindow} /></td>
                         <td>{item.note || <span className="hms-muted">—</span>}</td>
                         <td className="actions">
                           {navigate && (

@@ -48,7 +48,7 @@ function audit(req, action, entityType, entityId, summary) {
 // ---- Medicines and stock ----------------------------------------------
 
 router.get('/summary', requirePermission('pharmacy:read'), async (req, res) => {
-    res.json({ success: true, data: await service.stockSummary() });
+    res.json({ success: true, data: await service.stockSummary(req.user) });
 });
 
 router.get('/categories', requirePermission('pharmacy:read'), async (req, res) => {

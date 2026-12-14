@@ -24,7 +24,7 @@ function audit(req, action, entityType, entityId, summary) {
 }
 
 router.get('/summary', requirePermission('billing:read'), async (req, res) => {
-    res.json({ success: true, data: await service.summary() });
+    res.json({ success: true, data: await service.summary(req.user) });
 });
 
 router.get('/invoices', requirePermission('billing:read'), async (req, res) => {

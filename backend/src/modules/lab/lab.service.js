@@ -1,4 +1,5 @@
 const prisma = require('../../config/database');
+const { canSeeRevenue } = require('../../utils/revenue-access');
 const billingService = require('../billing/billing.service');
 const { HttpError } = require('../../utils/http-error');
 const { newNumber } = require('../../utils/numbers');
@@ -533,7 +534,7 @@ async function getLabInvoice(invoiceId, user, scope) {
 async function summary(user, scope) {
     await syncElapsedLabStatuses();
     const where = scopeWhere(user, scope);
-    const showBilling = canViewLabBilling(user);
+    const showBilling = canViewLabBilling(user) && canSeeRevenue(user);
     const { start, end } = dayRangeInTimeZone();
     const labInvoiceWhere = {
         category: 'LABORATORY',

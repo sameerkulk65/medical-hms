@@ -92,7 +92,8 @@ test('QA release regressions: pharmacy today sales/revenue, staff departments, R
     assert.equal(sumRes.status, 200, sumRes.text);
     assert.ok(sumRes.body.data.salesTodayCount >= 1);
     assert.ok(sumRes.body.data.unitsSoldToday >= 6);
-    assert.ok(sumRes.body.data.revenueToday >= 75);
+    assert.equal(sumRes.body.data.revenueToday, null, 'a pharmacist is not sent the revenue total');
+    assert.ok((await admin.call('GET', '/pharmacy/summary')).body.data.revenueToday >= 75, 'the hospital head sees it');
 
     // Housekeeping sees bed status without occupant patient PII
     const hkWards = await hkSession.call('GET', '/admissions/wards');

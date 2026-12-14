@@ -1,4 +1,5 @@
 const prisma = require('../../config/database');
+const { canSeeRevenue } = require('../../utils/revenue-access');
 const { HttpError } = require('../../utils/http-error');
 const { newNumber } = require('../../utils/numbers');
 const { patientScopeFilter } = require('../../utils/scope');
@@ -121,7 +122,7 @@ async function listMedicines({ search, status, categoryId, includeInactive, page
     };
 }
 
-async function stockSummary() {
+async function stockSummary(user) {
     const { start, end } = dayRangeInTimeZone();
     const [rows, salesToday, itemsSoldToday] = await Promise.all([
         prisma.medicine.findMany({
@@ -154,7 +155,7 @@ async function stockSummary() {
         nearExpiryUnits: items.reduce((sum, item) => sum + item.nearExpiryQuantity, 0),
         salesTodayCount: Number(salesToday?._count?._all || 0),
         unitsSoldToday: Number(itemsSoldToday?._sum?.quantity || 0),
-        revenueToday: Number(salesToday?._sum?.total || 0)
+        revenueToday: canSeeRevenue(user) ? Number(salesToday?._sum?.total || 0) : null
     };
 }
 
